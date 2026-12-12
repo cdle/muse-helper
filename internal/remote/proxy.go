@@ -62,6 +62,11 @@ func proxyTransport(cfg Config, p model.Proxy) (*http.Transport, error) {
 	tr := &http.Transport{Proxy: nil, DialContext: dial, ForceAttemptHTTP2: false, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 15 * time.Second, IdleConnTimeout: 60 * time.Second, MaxIdleConns: 8, MaxIdleConnsPerHost: 4}
 	return tr, nil
 }
+
+// NewProxyTransport shares the account's fail-closed proxy path with Home Link.
+func NewProxyTransport(p model.Proxy, vmMode bool) (*http.Transport, error) {
+	return proxyTransport(Config{VMMode: vmMode}, p)
+}
 func parseProxyURL(raw string) (model.Proxy, error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" || u.Path != "" && u.Path != "/" || u.RawQuery != "" || u.Fragment != "" {

@@ -693,6 +693,12 @@ func (s *Store) Snapshot(ctx context.Context, mode string) (model.Snapshot, erro
 			a.Proxy.Password = ""
 			a.LoginAttempts = nil
 			a.LoginBlockedUntil = time.Time{}
+			a.Gadget = a.Gadget.ConfigOnly()
+			for i := range a.SSHHosts {
+				a.SSHHosts[i].PrivateKey = ""
+				a.SSHHosts[i].HasPrivateKey = false
+				a.SSHHosts[i].PendingFingerprint = ""
+			}
 		}
 		out.Accounts = append(out.Accounts, a)
 	}
@@ -753,6 +759,11 @@ func (s *Store) prepareRestore(v model.Snapshot) (preparedRestore, error) {
 	encoded := make(map[string][]byte, len(v.Accounts))
 	for _, a := range v.Accounts {
 		a.AutoApprove = false
+		a.Gadget.Autostart = false
+		a.SSHHosts = append([]model.SSHHost(nil), a.SSHHosts...)
+		for i := range a.SSHHosts {
+			a.SSHHosts[i].PendingFingerprint = ""
+		}
 		a.LoginAttempts = nil
 		a.LoginBlockedUntil = time.Time{}
 		if !a.RememberPassword {
@@ -817,6 +828,16 @@ func ValidateSnapshot(v model.Snapshot) error {
 		seen[a.ID] = true
 		if v.Mode == "config" && (a.Session != "" || a.Password != "" || a.Proxy.Password != "") {
 			return errors.New("仅配置 bundle 不应包含账号会话或密码")
+		}
+		if v.Mode == "config" {
+			if len(a.Gadget.Pairing) > 0 || len(a.Gadget.Identity) > 0 || a.Gadget.SDKToken != "" {
+				return errors.New("仅配置 bundle 不应包含 Gadget 配对材料")
+			}
+			for _, h := range a.SSHHosts {
+				if h.PrivateKey != "" {
+					return errors.New("仅配置 bundle 不应包含 SSH 私钥")
+				}
+			}
 		}
 	}
 	if v.Mode == "config" && (v.Settings.DefaultProxy.Password != "" || v.Settings.BarkURL != "") {

@@ -22,6 +22,7 @@ import (
 
 	"muse-helper/internal/app"
 	"muse-helper/internal/bundle"
+	"muse-helper/internal/gadget"
 	"muse-helper/internal/mcp"
 	"muse-helper/internal/model"
 	"muse-helper/internal/panel"
@@ -30,6 +31,9 @@ import (
 )
 
 func Run(args []string, version string, out, stderr io.Writer) error {
+	if len(args) == 1 && args[0] == "gadget-exec" {
+		return gadget.RunChild(os.Stdin, out)
+	}
 	command := "serve"
 	if len(args) > 0 {
 		command = args[0]
@@ -58,6 +62,8 @@ func Run(args []string, version string, out, stderr io.Writer) error {
 		base := f.String("base-url", "", "登录和会话 API 端点")
 		gateway := f.String("gateway-url", "", "Noise WebSocket 端点")
 		ipURL := f.String("ip-url", "", "代理出口 IP 测试端点")
+		gadgetAPI := f.String("gadget-api-url", "", "仅 mock：本地 Gadget API 根地址")
+		gadgetNoise := f.String("gadget-noise-url", "", "仅 mock：本地 Gadget Noise 根地址")
 		if err := parse(f, args); err != nil {
 			return err
 		}
@@ -90,7 +96,10 @@ func Run(args []string, version string, out, stderr io.Writer) error {
 				return err
 			}
 		}
-		a := app.New(s, app.Options{PublicURL: strings.TrimSuffix(public, "/"), Remote: remote.Config{Mock: *mock, EnableLive: *live, ProfileFile: *profile, BaseURL: *base, GatewayURL: *gateway, IPURL: *ipURL}})
+		if !*mock && (*gadgetAPI != "" || *gadgetNoise != "") {
+			return errors.New("自定义 Gadget 地址仅可用于回环 mock 模式")
+		}
+		a := app.New(s, app.Options{PublicURL: strings.TrimSuffix(public, "/"), Gadget: gadget.Options{APIURL: *gadgetAPI, NoiseURL: *gadgetNoise}, Remote: remote.Config{Mock: *mock, EnableLive: *live, ProfileFile: *profile, BaseURL: *base, GatewayURL: *gateway, IPURL: *ipURL}})
 		host, _, _ := net.SplitHostPort(*listen)
 		allowed := []string{host, u.Hostname()}
 		if host == "localhost" || net.ParseIP(host).IsLoopback() {
@@ -107,7 +116,7 @@ func Run(args []string, version string, out, stderr io.Writer) error {
 		if err != nil {
 			return errors.New("无法监听面板地址，请检查地址或端口占用")
 		}
-		server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 45 * time.Second, WriteTimeout: 90 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
+		server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 45 * time.Second, WriteTimeout: 150 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
 		a.Start(ctx)

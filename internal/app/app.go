@@ -21,6 +21,7 @@ import (
 
 	"muse-helper/internal/bundle"
 	"muse-helper/internal/engine"
+	"muse-helper/internal/gadget"
 	"muse-helper/internal/model"
 	"muse-helper/internal/panel"
 	"muse-helper/internal/remote"
@@ -30,6 +31,7 @@ import (
 type Options struct {
 	Remote    remote.Config
 	PublicURL string
+	Gadget    gadget.Options
 }
 type login struct {
 	client     *remote.Client
@@ -38,11 +40,13 @@ type login struct {
 	remembered string
 }
 type App struct {
-	Store  *store.Store
-	Engine *engine.Engine
-	opts   Options
-	mu     sync.Mutex
-	logins map[string]*login
+	Store   *store.Store
+	Engine  *engine.Engine
+	Gadgets *gadget.Manager
+	opts    Options
+	mu      sync.Mutex
+	sshMu   sync.Mutex
+	logins  map[string]*login
 }
 
 func New(s *store.Store, opts Options) *App {
@@ -51,10 +55,12 @@ func New(s *store.Store, opts Options) *App {
 	}
 	a := &App{Store: s, opts: opts, logins: map[string]*login{}}
 	a.Engine = engine.New(s, engine.Options{Factory: func(p model.Proxy, vm bool) (engine.Remote, error) { return a.client(p, vm) }, Notify: a.notify})
+	opts.Gadget.Mock, opts.Gadget.EnableLive = opts.Remote.Mock, opts.Remote.EnableLive
+	a.Gadgets = gadget.New(s, opts.Gadget)
 	return a
 }
-func (a *App) Start(ctx context.Context) { a.Engine.Start(ctx) }
-func (a *App) Close()                    { a.Engine.Close(); a.clearLogins() }
+func (a *App) Start(ctx context.Context) { a.Engine.Start(ctx); a.Gadgets.Boot(ctx) }
+func (a *App) Close()                    { a.Gadgets.Stop(""); a.Engine.Close(); a.clearLogins() }
 func (a *App) clearLogins() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -184,6 +190,12 @@ func (a *App) Handle(ctx context.Context, p panel.Principal, op string, raw json
 	if !p.Admin && p.AccountID == "" {
 		return nil, panel.NewError("scope", "请先登录")
 	}
+	if strings.HasPrefix(op, "gadget_") {
+		return a.gadgetOperation(ctx, p, op, raw)
+	}
+	if strings.HasPrefix(op, "ssh_") {
+		return a.sshOperation(ctx, p, op, raw)
+	}
 	switch op {
 	case "overview":
 		if err := requireAdmin(p); err != nil {
@@ -221,6 +233,8 @@ func (a *App) Handle(ctx context.Context, p panel.Principal, op string, raw json
 			return nil, err
 		}
 		v := in.Account
+		// Extension credentials and policies are changed only by dedicated APIs.
+		v.Gadget, v.SSHHosts = model.GadgetConfig{}, nil
 		if v.ID == "" {
 			id, err := randomText()
 			if err != nil {
@@ -235,44 +249,46 @@ func (a *App) Handle(ctx context.Context, p panel.Principal, op string, raw json
 			v.RememberPassword = false
 			v.Contact = strings.TrimSpace(in.Account.Contact)
 		}
-		err := a.Engine.Edit(func() error {
-			old, err := a.Store.Account(ctx, v.ID)
-			if errors.Is(err, store.ErrNotFound) {
-				v.Session = ""
-				v.Password = ""
-				v.RememberPassword = false
-				v.LoginAttempts = nil
-				v.LoginBlockedUntil = time.Time{}
-				return a.Store.SaveAccount(ctx, v)
-			}
-			if err != nil {
-				return err
-			}
-			return a.Store.UpdateAccount(ctx, v.ID, func(dst *model.Account) error {
-				dst.Alias = v.Alias
-				dst.Enabled = v.Enabled
-				dst.AutoApprove = v.AutoApprove
-				dst.UseDefaultProxy = v.UseDefaultProxy
-				dst.Policy = v.Policy
-				proxy := v.Proxy
-				if proxy.Password == "" {
-					proxy.Password = old.Proxy.Password
+		err := a.Gadgets.Edit(ctx, v.ID, func() error {
+			return a.Engine.Edit(func() error {
+				old, err := a.Store.Account(ctx, v.ID)
+				if errors.Is(err, store.ErrNotFound) {
+					v.Session = ""
+					v.Password = ""
+					v.RememberPassword = false
+					v.LoginAttempts = nil
+					v.LoginBlockedUntil = time.Time{}
+					return a.Store.SaveAccount(ctx, v)
 				}
-				dst.Proxy = proxy
-				if v.Contact != "" && !strings.Contains(v.Contact, "*") {
-					dst.Contact = v.Contact
+				if err != nil {
+					return err
 				}
-				supplied := map[string]model.VM{}
-				for _, vm := range v.VMs {
-					supplied[vm.ID] = vm
-				}
-				for i := range dst.VMs {
-					if vm, ok := supplied[dst.VMs[i].ID]; ok {
-						dst.VMs[i].Enabled = vm.Enabled
-						dst.VMs[i].AutoApprove = vm.AutoApprove
+				return a.Store.UpdateAccount(ctx, v.ID, func(dst *model.Account) error {
+					dst.Alias = v.Alias
+					dst.Enabled = v.Enabled
+					dst.AutoApprove = v.AutoApprove
+					dst.UseDefaultProxy = v.UseDefaultProxy
+					dst.Policy = v.Policy
+					proxy := v.Proxy
+					if proxy.Password == "" {
+						proxy.Password = old.Proxy.Password
 					}
-				}
-				return nil
+					dst.Proxy = proxy
+					if v.Contact != "" && !strings.Contains(v.Contact, "*") {
+						dst.Contact = v.Contact
+					}
+					supplied := map[string]model.VM{}
+					for _, vm := range v.VMs {
+						supplied[vm.ID] = vm
+					}
+					for i := range dst.VMs {
+						if vm, ok := supplied[dst.VMs[i].ID]; ok {
+							dst.VMs[i].Enabled = vm.Enabled
+							dst.VMs[i].AutoApprove = vm.AutoApprove
+						}
+					}
+					return nil
+				})
 			})
 		})
 		if err == nil {
@@ -290,7 +306,11 @@ func (a *App) Handle(ctx context.Context, p panel.Principal, op string, raw json
 		if err := decode(raw, &in); err != nil {
 			return nil, err
 		}
-		err := a.Engine.Edit(func() error { a.Engine.Invalidate(in.AccountID); return a.Store.DeleteAccount(ctx, in.AccountID) })
+		a.sshMu.Lock()
+		err := a.Gadgets.Edit(ctx, in.AccountID, func() error {
+			return a.Engine.Edit(func() error { a.Engine.Invalidate(in.AccountID); return a.Store.DeleteAccount(ctx, in.AccountID) })
+		})
+		a.sshMu.Unlock()
 		a.mu.Lock()
 		if l := a.logins[in.AccountID]; l != nil {
 			l.client.Close()
@@ -309,18 +329,20 @@ func (a *App) Handle(ctx context.Context, p panel.Principal, op string, raw json
 		if err := decode(raw, &in); err != nil {
 			return nil, err
 		}
-		err := a.Engine.Edit(func() error {
-			old, err := a.Store.Settings(ctx)
-			if err != nil {
-				return err
-			}
-			if in.Settings.DefaultProxy.Password == "" {
-				in.Settings.DefaultProxy.Password = old.DefaultProxy.Password
-			}
-			if in.Settings.BarkURL == "" {
-				in.Settings.BarkURL = old.BarkURL
-			}
-			return a.Store.SaveSettings(ctx, in.Settings)
+		err := a.Gadgets.Edit(ctx, "", func() error {
+			return a.Engine.Edit(func() error {
+				old, err := a.Store.Settings(ctx)
+				if err != nil {
+					return err
+				}
+				if in.Settings.DefaultProxy.Password == "" {
+					in.Settings.DefaultProxy.Password = old.DefaultProxy.Password
+				}
+				if in.Settings.BarkURL == "" {
+					in.Settings.BarkURL = old.BarkURL
+				}
+				return a.Store.SaveSettings(ctx, in.Settings)
+			})
 		})
 		if err == nil {
 			a.Engine.Invalidate("")
@@ -353,14 +375,16 @@ func (a *App) Handle(ctx context.Context, p panel.Principal, op string, raw json
 		if err := allowed(p, in.AccountID); err != nil {
 			return nil, err
 		}
-		err := a.Engine.Edit(func() error {
-			return a.Store.UpdateAccount(ctx, in.AccountID, func(v *model.Account) error {
-				if in.Proxy.Password == "" {
-					in.Proxy.Password = v.Proxy.Password
-				}
-				v.Proxy = in.Proxy
-				v.UseDefaultProxy = in.UseDefaultProxy
-				return nil
+		err := a.Gadgets.Edit(ctx, in.AccountID, func() error {
+			return a.Engine.Edit(func() error {
+				return a.Store.UpdateAccount(ctx, in.AccountID, func(v *model.Account) error {
+					if in.Proxy.Password == "" {
+						in.Proxy.Password = v.Proxy.Password
+					}
+					v.Proxy = in.Proxy
+					v.UseDefaultProxy = in.UseDefaultProxy
+					return nil
+				})
 			})
 		})
 		if err == nil {
@@ -472,15 +496,19 @@ func (a *App) Handle(ctx context.Context, p panel.Principal, op string, raw json
 			return nil, err
 		}
 		var out bundle.ImportResult
-		err := a.Engine.Edit(func() error {
-			a.clearLogins()
-			var err error
-			out, err = bundle.Import(ctx, a.Store, in.Data, in.Passphrase, in.VMMode)
-			if err == nil {
-				a.Engine.Invalidate("")
-			}
-			return err
+		a.sshMu.Lock()
+		err := a.Gadgets.Replace(func() error {
+			return a.Engine.Edit(func() error {
+				a.clearLogins()
+				var err error
+				out, err = bundle.Import(ctx, a.Store, in.Data, in.Passphrase, in.VMMode)
+				if err == nil {
+					a.Engine.Invalidate("")
+				}
+				return err
+			})
 		})
+		a.sshMu.Unlock()
 		return out, err
 	default:
 		return nil, panel.NewError("operation", "不支持此操作")

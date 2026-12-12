@@ -101,22 +101,24 @@ type VM struct {
 	AutoApprove bool   `json:"auto_approve"`
 }
 type Account struct {
-	ID                string      `json:"id"`
-	Alias             string      `json:"alias"`
-	Contact           string      `json:"contact"`
-	Enabled           bool        `json:"enabled"`
-	AutoApprove       bool        `json:"auto_approve"`
-	UseDefaultProxy   bool        `json:"use_default_proxy"`
-	Proxy             Proxy       `json:"proxy"`
-	Policy            Policy      `json:"policy"`
-	VMs               []VM        `json:"vms"`
-	RememberPassword  bool        `json:"remember_password"`
-	Session           string      `json:"session,omitempty"`
-	SessionExpires    time.Time   `json:"session_expires,omitempty"`
-	Password          string      `json:"password,omitempty"`
-	LoginAttempts     []time.Time `json:"login_attempts,omitempty"`
-	LoginBlockedUntil time.Time   `json:"login_blocked_until,omitempty"`
-	UpdatedAt         time.Time   `json:"updated_at"`
+	ID                string       `json:"id"`
+	Alias             string       `json:"alias"`
+	Contact           string       `json:"contact"`
+	Enabled           bool         `json:"enabled"`
+	AutoApprove       bool         `json:"auto_approve"`
+	UseDefaultProxy   bool         `json:"use_default_proxy"`
+	Proxy             Proxy        `json:"proxy"`
+	Policy            Policy       `json:"policy"`
+	VMs               []VM         `json:"vms"`
+	RememberPassword  bool         `json:"remember_password"`
+	Session           string       `json:"session,omitempty"`
+	SessionExpires    time.Time    `json:"session_expires,omitempty"`
+	Password          string       `json:"password,omitempty"`
+	LoginAttempts     []time.Time  `json:"login_attempts,omitempty"`
+	LoginBlockedUntil time.Time    `json:"login_blocked_until,omitempty"`
+	UpdatedAt         time.Time    `json:"updated_at"`
+	Gadget            GadgetConfig `json:"gadget"`
+	SSHHosts          []SSHHost    `json:"ssh_hosts,omitempty"`
 }
 
 func (a Account) Validate() error {
@@ -126,7 +128,26 @@ func (a Account) Validate() error {
 	if err := a.Proxy.Validate(false); err != nil && !a.UseDefaultProxy {
 		return err
 	}
-	return a.Policy.Validate()
+	if err := a.Policy.Validate(); err != nil {
+		return err
+	}
+	if err := a.Gadget.Validate(); err != nil {
+		return err
+	}
+	if len(a.SSHHosts) > 100 {
+		return errors.New("每账号最多配置 100 个 SSH 主机")
+	}
+	seen := map[string]bool{}
+	for _, h := range a.SSHHosts {
+		if err := h.Validate(); err != nil {
+			return err
+		}
+		if seen[h.ID] || len(h.PrivateKey) > 64<<10 || len(h.PublicKey) > 16<<10 || len(h.HostFingerprint) > 256 || len(h.PendingFingerprint) > 256 {
+			return errors.New("SSH 主机配置长度超限或标识重复")
+		}
+		seen[h.ID] = true
+	}
+	return nil
 }
 func (a Account) Public() Account {
 	a.Contact = MaskContact(a.Contact)
@@ -134,6 +155,12 @@ func (a Account) Public() Account {
 	a.Session = ""
 	a.Proxy.Password = ""
 	a.LoginAttempts = nil
+	a.Gadget = a.Gadget.Public()
+	hosts := make([]SSHHost, len(a.SSHHosts))
+	for i, host := range a.SSHHosts {
+		hosts[i] = host.Public()
+	}
+	a.SSHHosts = hosts
 	return a
 }
 func MaskContact(s string) string {

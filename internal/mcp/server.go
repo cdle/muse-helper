@@ -225,6 +225,12 @@ func Tools(admin bool) []Tool {
 		out = append(out, Tool{name, description, schema, map[string]bool{"readOnlyHint": read, "destructiveHint": !read, "openWorldHint": !read}})
 	}
 	add("list_accounts", "列出授权账号（联系信息打码）", map[string]any{}, nil, true)
+	for _, name := range []string{"gadget_status", "gadget_start", "gadget_stop"} {
+		add(name, "查询或启停授权账号的 Home Link Gadget；不能经 MCP 更改凭据或执行权限", map[string]any{"account_id": str()}, []string{"account_id"}, name == "gadget_status")
+	}
+	add("ssh_hosts", "列出授权账号的 SSH 主机、公钥和指纹状态，不返回私钥", map[string]any{"account_id": str()}, []string{"account_id"}, true)
+	add("ssh_test", "测试授权账号的 SSH 连接；首次指纹只能在管理员面板确认", map[string]any{"account_id": str(), "host_id": str()}, []string{"account_id", "host_id"}, false)
+	add("ssh_run", "按主机已保存的命令策略运行一条有超时和输出上限的命令", map[string]any{"account_id": str(), "host_id": str(), "command": str()}, []string{"account_id", "host_id", "command"}, false)
 	for _, n := range []string{"get_status", "list_pending", "list_audit"} {
 		properties := map[string]any{"account_id": str()}
 		if n == "list_audit" {

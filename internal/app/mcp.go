@@ -28,6 +28,8 @@ func (a *App) CallTool(ctx context.Context, p panel.Principal, name string, raw 
 		Username        string   `json:"username"`
 		UseDefaultProxy bool     `json:"use_default_proxy"`
 		Limit           int      `json:"limit"`
+		HostID          string   `json:"host_id"`
+		Command         string   `json:"command"`
 	}
 	if err := decode(raw, &in); err != nil {
 		return nil, err
@@ -41,6 +43,19 @@ func (a *App) CallTool(ctx context.Context, p panel.Principal, name string, raw 
 		}
 	}
 	switch name {
+	case "gadget_status", "gadget_start", "gadget_stop", "ssh_hosts", "ssh_test", "ssh_run":
+		if in.AccountID == "" {
+			return nil, errors.New("需指定账号")
+		}
+		args := map[string]string{"account_id": in.AccountID}
+		if name == "ssh_test" || name == "ssh_run" {
+			args["host_id"] = in.HostID
+		}
+		if name == "ssh_run" {
+			args["command"] = in.Command
+		}
+		encoded, _ := json.Marshal(args)
+		return a.Handle(ctx, p, name, encoded)
 	case "list_accounts":
 		accounts, err := a.Store.Accounts(ctx)
 		if err != nil {
@@ -138,13 +153,15 @@ func (a *App) CallTool(ctx context.Context, p panel.Principal, name string, raw 
 		if in.AccountID == "" {
 			return nil, errors.New("需指定账号")
 		}
-		err := a.Engine.Edit(func() error {
-			return a.Store.UpdateAccount(ctx, in.AccountID, func(v *model.Account) error {
-				v.UseDefaultProxy = in.UseDefaultProxy
-				v.Proxy.Mode = in.ProxyMode
-				v.Proxy.Address = in.Address
-				v.Proxy.Username = in.Username
-				return v.Proxy.Validate(false)
+		err := a.Gadgets.Edit(ctx, in.AccountID, func() error {
+			return a.Engine.Edit(func() error {
+				return a.Store.UpdateAccount(ctx, in.AccountID, func(v *model.Account) error {
+					v.UseDefaultProxy = in.UseDefaultProxy
+					v.Proxy.Mode = in.ProxyMode
+					v.Proxy.Address = in.Address
+					v.Proxy.Username = in.Username
+					return v.Proxy.Validate(false)
+				})
 			})
 		})
 		if err != nil {
