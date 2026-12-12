@@ -1,0 +1,14 @@
+.tools/
+.cache/
+logs/
+dist/
+state/
+*.db
+*.db-wal
+*.db-shm
+*.bundle
+*.key
+*.test
+.DS_Store
+go-panel-design.md
+codex-brief.md
