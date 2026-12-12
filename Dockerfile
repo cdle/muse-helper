@@ -23,9 +23,15 @@ RUN mkdir -p /out/licenses && \
       test "$found" = 1 || exit 1; \
     done < /out/modules.txt
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o /out/muse-helper ./cmd/muse-helper
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM debian:bookworm-slim
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends bash ca-certificates && \
+    rm -rf /var/lib/apt/lists/* && \
+    groupadd --gid 65532 muse-helper && \
+    useradd --uid 65532 --gid 65532 --no-create-home --home-dir /state --shell /bin/bash muse-helper
 COPY --from=build /out/muse-helper /muse-helper
 COPY --from=build /out/licenses /licenses
+USER 65532:65532
 VOLUME /state
 EXPOSE 8787
 ENTRYPOINT ["/muse-helper"]

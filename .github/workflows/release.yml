@@ -42,10 +42,11 @@ jobs:
           go vet ./...
           go test -count=1 -p 2 ./...
           node --check internal/panel/web/app.js
+          node --check internal/panel/web/extensions.js
       - name: 并发检查
         env:
           CGO_ENABLED: '1'
-        run: go test -race -count=1 -p 2 ./internal/engine ./internal/app ./internal/store ./internal/mcp
+        run: go test -race -count=1 -p 2 ./internal/engine ./internal/app ./internal/store ./internal/mcp ./internal/gadget ./internal/sshclient
   build:
     needs: validate
     runs-on: ubuntu-latest

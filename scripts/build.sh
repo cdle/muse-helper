@@ -16,7 +16,7 @@ if [ "$TARGET_OS" = windows ]; then TASK_EXE=muse-helper.exe; fi
 CGO_ENABLED=0 GOOS="$TARGET_OS" GOARCH="$TARGET_ARCH" go build -p 2 -trimpath -ldflags "-s -w -X main.version=$VERSION" -o "$TASK_STAGE/$TASK_EXE" ./cmd/muse-helper
 cp README.md REPORT.md THIRD_PARTY_NOTICES.md "$TASK_STAGE/"
 mkdir -p "$TASK_STAGE/docs" "$TASK_STAGE/deploy"
-cp docs/DEPLOYMENT.md docs/PROTOCOL.md "$TASK_STAGE/docs/"
+cp docs/DEPLOYMENT.md docs/PROTOCOL.md docs/EXTENSIONS.md "$TASK_STAGE/docs/"
 cp deploy/muse-helper.service deploy/compose.yml "$TASK_STAGE/deploy/"
 python3 scripts/licenses.py "$TASK_STAGE"
 python3 scripts/package.py "$TASK_STAGE" "$TARGET_OS"

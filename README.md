@@ -1,8 +1,8 @@
 # muse-helper
 
-Go 单二进制审批控制台。用于多账号、每账号多 VM 的网络审批观察与管理，支持独立代理、加密 SQLite 存储、中文网页面板、MCP 与加密配置迁移。
+Go 单二进制审批控制台。用于多账号、每账号多 VM 的网络审批观察与管理，支持独立代理、加密 SQLite 存储、中文网页面板、MCP、Home Link Gadget、内置 SSH 与加密配置迁移。
 
-当前为阶段二 MVP 验收版本。默认只观察，全局、账号、VM 三层自动审批开关均需明确开启。仅 `network` 可自动处理，未知类型与 `privileged` 永不自动批准；决策只选服务端提供的选项，并原样使用 scope，回读确认后记录成功。
+当前为阶段三本地验收版本。默认只观察，全局、账号、VM 三层自动审批开关均需明确开启。仅 `network` 可自动处理，未知类型与 `privileged` 永不自动批准；决策只选服务端提供的选项，并原样使用 scope，回读确认后记录成功。
 
 ## 下载与启动
 
@@ -28,9 +28,15 @@ Go 单二进制审批控制台。用于多账号、每账号多 VM 的网络审�
 ./muse-helper import --data-dir ./state --in ./transfer.bundle --passphrase-file ./bundle-passphrase --vm-mode
 ```
 
-令牌与 bundle 口令通过权限仅限所有者的文件提供。面板导出同时生成可交给 Muse 的部署说明。`full` 包含登录会话；`config` 去掉会话、保存的登录密码、代理密码及 Bark 地址。导入先自动备份，再原子恢复；导入后全部自动审批关闭，旧 MCP 令牌撤销，目标机重新初始化管理员。首次导入 VM 时，回环或直连代理会暂停对应账号。
+令牌与 bundle 口令通过权限仅限所有者的文件提供。面板导出同时生成可交给 Muse 的部署说明。`full` 包含登录会话、Gadget 配对材料及 SSH 私钥；`config` 去掉这些凭据、保存的登录密码、代理密码及 Bark 地址。导入先自动备份，再原子恢复；导入后全部自动审批与 Gadget 自启关闭，旧 MCP 令牌撤销，目标机重新初始化管理员。首次导入 VM 时，回环或直连代理会暂停对应账号。
 
 完整部署、服务持久化、本地复现和 VM 首次外联放行步骤见 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)。测试、未验证项与实测产物见 [REPORT.md](REPORT.md)。
+
+## Gadget 与 SSH
+
+管理员在账号卡片进入 Gadget 页面，导入独立的 `pairing.json`、`identity.json` 与 SDK token，配置后启动。每账号当前支持一个 Gadget worker；默认开放 `device.guide` 与 `device.health`。文件读写限配置目录，`system.run` 需显式开启并填写精确命令白名单。Unix 的文件和命令操作必须使用非 root 账号；Windows 使用当前服务用户。第一版不含蓝牙配对、语音、视频或聊天。
+
+SSH 页面可添加主机、生成或导入密钥、复制公钥，首次测试连接后核对并固定服务器指纹。指纹变化会拒绝连接；默认仅允许勾选的预置只读命令，任意命令需管理员明确开启。私钥存于加密账号记录，面板与 MCP 均不返回私钥。详细操作与平台限制见 [docs/EXTENSIONS.md](docs/EXTENSIONS.md)。
 
 ## 开发
 
@@ -40,9 +46,10 @@ Go 单二进制审批控制台。用于多账号、每账号多 VM 的网络审�
 go test ./...
 go vet ./...
 node --check internal/panel/web/app.js
-VERSION=v0.1.0 TARGET_OS=linux TARGET_ARCH=amd64 ./scripts/build.sh
+node --check internal/panel/web/extensions.js
+VERSION=v0.2.0-phase3 TARGET_OS=linux TARGET_ARCH=amd64 ./scripts/build.sh
 ```
 
 当前 NAS 工作区使用 `./scripts/env.sh` 将工具链、缓存和临时文件固定在项目内。`v*` 标签或手动触发的发布流水线先检查与测试，再构建五平台归档、SHA256SUMS、GitHub Release 和 GHCR 双架构镜像。仓库发布由用户验收后触发。
 
-Gadget 与内置 SSH 属于阶段三，阶段二验收后继续。依赖与向量来源见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+依赖与向量来源见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

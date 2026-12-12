@@ -20,7 +20,7 @@ SQLite 使用 WAL、busy_timeout 5000ms、FULL 同步和单进程串行写入。
 
 ## 配置包迁移
 
-面板导出选择完整迁移或仅配置，下载 bundle，另行保存一次性显示的随机口令。面板同时提供可发给 Muse 的部署说明。完整迁移包含登录会话与选择保存的登录密码；仅配置去除这些信息及代理密码、Bark 地址。
+面板导出选择完整迁移或仅配置，下载 bundle，另行保存一次性显示的随机口令。面板同时提供可发给 Muse 的部署说明。完整迁移包含登录会话、选择保存的登录密码、Gadget 配对材料及 SSH 私钥；仅配置去除这些信息及代理密码、Bark 地址。
 
 CLI 从权限 0600 的口令文件读取口令，避免命令参数保存口令。口令至少 12 字节：
 
@@ -31,13 +31,13 @@ chmod 600 ./bundle-passphrase
 ./muse-helper doctor --data-dir ./destination --vm-mode
 ```
 
-导入会验证格式、schema、Argon2id/AES-GCM 认证与明文校验和；不兼容或错误口令不修改目标。有效导入在同一写入锁下先用 VACUUM INTO 自动备份，再事务替换配置。目标已有管理员和凭据均撤销，重新设置管理员。全局/账号/VM 自动审批一律关闭。CLI 会打印备份路径与代理警告，面板成功导入后退出当前会话。确认恢复成功后再处理转移 bundle 与口令文件。
+导入会验证格式、schema、Argon2id/AES-GCM 认证与明文校验和；不兼容或错误口令不修改目标。有效导入在同一写入锁下先用 VACUUM INTO 自动备份，再事务替换配置。目标已有管理员和凭据均撤销，重新设置管理员。全局/账号/VM 自动审批及 Gadget 自启一律关闭，SSH 待确认指纹清空、固定指纹保留。CLI 会打印备份路径与代理警告，面板成功导入后退出当前会话。确认恢复成功后再处理转移 bundle 与口令文件。
 
 ## MCP 接入与复现
 
 管理员面板中选择“管理员”或一个账号生成 MCP 令牌，将其写入权限仅限所有者的文件。`mcp-stdio --token-file ./mcp-token` 将标准输入逐行 JSON-RPC 转发给同一服务，标准输出仅含 JSON-RPC。也可直接使用 `http://127.0.0.1:8787/mcp` 和 `Authorization: Bearer <token>`；POST 的 Accept 需同时包含 application/json 与 text/event-stream。
 
-工具包含 list_accounts、get_status、list_pending、list_audit、set_auto_approve、set_policy、set_proxy、test_proxy、approve_once、deny、create_login_link；管理员另有 pause_all。单账号令牌的省略账号参数自动限定到该账号，跨账号请求拒绝。全局自动审批只能在管理员面板开启。set_proxy 只接受非敏感信息，返回一次性面板链接补录密码；MCP 不接收登录密码、验证码、代理密码与会话。链接十分钟有效，只能兑换一次。
+工具包含 list_accounts、get_status、list_pending、list_audit、set_auto_approve、set_policy、set_proxy、test_proxy、approve_once、deny、create_login_link、gadget_status/start/stop 与 ssh_hosts/test/run；管理员另有 pause_all。单账号令牌的省略账号参数自动限定到该账号，跨账号请求拒绝。全局自动审批只能在管理员面板开启。set_proxy 只接受非敏感信息，返回一次性面板链接补录密码；MCP 不接收登录密码、验证码、代理密码与会话。链接十分钟有效，只能兑换一次。
 
 可复现的纯本地测试：
 
@@ -47,15 +47,17 @@ go test -count=1 -v ./internal/remote ./internal/engine
 go test -count=1 -v ./internal/store ./internal/bundle
 ```
 
-这些测试只创建假账号和 127.0.0.1 的 HTTP/WebSocket 服务器，覆盖面板会话/CSRF/来源、MCP 认证和分级权限、登录状态机、Noise 审批、代理失败、token 轮换、审批回读、导入撤销凭据与恢复。`scripts/smoke.py` 启动打包的本机二进制做面板 HTTP、MCP、加密迁移及正常 / 强制终止恢复检查，可运行 `python3 scripts/smoke.py dist/muse-helper_v0.1.0-mvp_darwin_amd64/muse-helper` 复现（按本机平台选择二进制）。`--mock` 需同时提供 base-url、gateway-url、ip-url 为本地回环端点，不使用真实账号。
+这些测试只创建假账号和 127.0.0.1 的 HTTP/WebSocket 服务器，覆盖面板会话/CSRF/来源、MCP 认证和分级权限、登录状态机、Noise 审批、代理失败、token 轮换、审批回读、导入撤销凭据与恢复。`scripts/smoke.py` 启动打包的本机二进制做面板 HTTP、MCP、加密迁移及正常 / 强制终止恢复检查，可运行 `python3 scripts/smoke.py dist/muse-helper_v0.2.0-phase3_darwin_amd64/muse-helper` 复现（按本机平台选择二进制）。`--mock` 需同时提供 base-url、gateway-url、ip-url 为本地回环端点，不使用真实账号。
 
 ## systemd 与 Docker
 
 Linux 可将二进制放入 /usr/local/bin，创建仅运行此服务的 muse-helper 用户，安装 `deploy/muse-helper.service`。unit 使用 StateDirectory、UMask=0077 和受限写目录。按需在 ExecStart 加 --vm-mode、--enable-live 与 profile；profile 也须由运行用户读取。启用后重启机器，使用 doctor 与 MCP get_status 核对账号、代理和 worker 恢复。
 
-`deploy/compose.yml` 面向支持 host 网络的 Linux，保持服务只绑定主机 loopback，无映射到公网的端口。先创建 state 并赋予容器用户 65532 写权限，再 `docker compose -f deploy/compose.yml up -d`。macOS/Windows 推荐原生二进制或 Linux VM。镜像是静态二进制与 CA 证书，根文件系统只读、无额外 capability。上线前请按实际 VM 代理与 profile 修改命令。
+`deploy/compose.yml` 面向支持 host 网络的 Linux，保持服务只绑定主机 loopback，无映射到公网的端口。先创建 state 并赋予容器用户 65532 写权限，再 `docker compose -f deploy/compose.yml up -d`。macOS/Windows 推荐原生二进制或 Linux VM。镜像包含静态二进制、bash 与 CA 证书，默认以 UID/GID 65532 运行，根文件系统只读、无额外 capability。上线前请按实际 VM 代理与 profile 修改命令。
 
 当前线程只验证本地代码与产物，不安装持久服务。CI/GHCR 推送、目标平台真实运行与重启验收见 REPORT.md 的待验收项。
+
+Gadget 的运行目录与文件权限、SSH 指纹确认、MCP 工具及 SDK 行为差异见 [EXTENSIONS.md](EXTENSIONS.md)。systemd 的受限写目录与 Docker 的只读根文件系统会进一步约束 Gadget 文件和命令；需操作其他路径时由部署者显式配置允许的挂载和目录。
 
 ## macOS SMB 工作区构建
 
@@ -63,7 +65,7 @@ Linux 可将二进制放入 /usr/local/bin，创建仅运行此服务的 muse-he
 
 ```sh
 ./scripts/env.sh python3 scripts/prepare-nas-tools.py
-./scripts/env.sh env VERSION=v0.1.0-mvp TARGET_OS=darwin TARGET_ARCH=amd64 ./scripts/build.sh
+./scripts/env.sh env VERSION=v0.2.0-phase3 TARGET_OS=darwin TARGET_ARCH=amd64 ./scripts/build.sh
 ```
 
 这个可选兼容层用 Go SDK 自带的普通文件读写实现替换 compiler/linker 的 mmap 实现，通过 overlay 重建项目内工具；原 SDK 源码不变。`env.sh` 检测到工具后设置项目内 toolexec。修改只影响工具读取与输出文件的方式，产品代码、目标架构和编译参数相同。普通本地磁盘与 CI 直接使用标准 Go 工具链。

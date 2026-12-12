@@ -1,5 +1,5 @@
 [Unit]
-Description=muse-helper 审批服务
+Description=muse-helper 审批与设备管理服务
 After=network-online.target
 Wants=network-online.target
 

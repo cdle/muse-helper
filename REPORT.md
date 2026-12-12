@@ -1,6 +1,86 @@
 # muse-helper 实现报告
 
-日期：2026-12-12。所有验证仅使用固定假数据与 127.0.0.1 本地 mock；未使用真实账号、未发真实登录或审批请求。未部署生产服务、未推送远端。
+日期：2026-12-12。阶段三本地交付版本为 `v0.2.0-phase3`。所有验证仅使用固定假数据、临时密钥与 127.0.0.1 本地 mock；未使用真实账号、未发真实登录或审批请求，未触碰现有三个生产 Gadget。未部署生产服务、未推送远端。
+
+## 阶段三：Home Link Gadget 与内置 SSH 已完成本地交付
+
+阶段二已由 Muse 验收，按 `phase3-brief.md` 开工。以下为本次交付结果；后面的阶段一、阶段二记录保留当时的验证数字和限制。
+
+### 实现范围与行为
+
+- `internal/gadget` 独立实现 Home Link 核心：已有 pairing / identity / SDK token 导入、设备注册、Noise 控制流、`device.guide` / `device.health` / `file.read` / `file.write` / `system.run`、退避重连、三小时令牌刷新与 401 后刷新。刷新请求使用配对 node_id，新令牌先加密保存再用于请求；最终 response / body chunk 中的解绑事件也会清除 pairing、关闭自启并停止重连。
+- 每账号一个 Gadget worker。账号或默认代理变更前停止旧连接与调用，保存后用新代理重连；代理拒绝后不回落直连。面板支持材料导入、pairing 导出、权限与 run-as、启停、状态及固定脱敏事件。MCP 新增 `gadget_status`、`gadget_start`、`gadget_stop`，账号令牌不能跨账号。
+- 默认只开放 guide / health。文件读、文件写和命令分别开启；Unix 危险能力必须使用非 root 用户，普通服务用户只能使用自身身份，root 服务可明确降权到指定非 root 用户。文件只限配置根目录内的普通文件，每块最多 64 KiB，写入最多 16 MiB，支持顺序 offset、SHA256、原子提交；随机 partial 与活动上传绑定，不能伪造续传。所有文件调用都在独立子进程内执行，继承调用截止时间并有 30 秒上限。
+- `system.run` 精确匹配管理员白名单，清理服务环境，最长 600 秒，每路输出最多 16 KiB。Unix 使用进程组处理取消和后台子进程；Windows 挂起创建进程，分配带 KILL_ON_JOB_CLOSE 的 Job Object 后恢复，取消与正常结束均关闭 Job，分配失败拒绝执行。命令拥有指定系统用户的正常权限；根目录约束文件 API 与命令起始目录，不能替代 OS 权限隔离。
+- `internal/sshclient` 使用 `golang.org/x/crypto/ssh`，支持主机管理、Ed25519 密钥生成与已有私钥导入、公钥复制、连接测试、单条命令和输出。首次连接在认证前显示指纹，管理员核对固定后才认证；指纹变化在认证前拒绝、保留报警并锁定该主机，普通确认不能覆盖旧值。默认只接受勾选的预置只读命令，任意命令须管理员明确开启。MCP 新增 `ssh_hosts`、`ssh_test`、`ssh_run`。
+- SSH 私钥与 Gadget 材料存于账号加密记录，普通响应和 MCP 不返回。通用 `account_save` 保留现有扩展权限与凭据，不能注入或替换。SSH 操作与 Gadget 能力调用先持久化审计，写入失败不继续；SSH 审计仅保存命令 SHA256 与策略，Gadget 事件不写入输入、输出或服务端错误字符串。完整 bundle 保留材料和私钥，仅配置 bundle 剔除它们；恢复关闭 Gadget 自启、清除 SSH 待确认指纹、保留固定指纹和相应模式的私钥。
+
+面板使用原有会话、CSRF、来源和 Host 校验。HTTP 写超时调整为 150 秒，覆盖 SSH 允许的 120 秒执行上限；排队等待仍受请求和客户端生命周期影响。SSH 操作当前用全局互斥锁串行，多个主机会排队。详细操作见 `docs/EXTENSIONS.md`。
+
+### 固定官方 SDK、许可证与行为差异
+
+依据 Apache-2.0 的 `facebookincubator/muse-gadget-sdk`，固定提交 `6a1630e38ee1444b648beea70b02a2ef10bc9ac1`。Go 实现独立编写；署名与许可见 `THIRD_PARTY_NOTICES.md` 和 `docs/licenses/muse-gadget-sdk-Apache-2.0.txt`。离线 `scripts/gadget-vectors.py` 校验四份参考源码 SHA256，使用官方 protobuf / chunk / control 编码器生成 `testdata/gadget-wire.json`。本次重新生成后与已测试向量逐字节相同。SDK 参考源码不作为产品运行时依赖打包。
+
+相较固定 Python SDK，本版限定为 Home Link 核心：不含蓝牙配对、语音、视频、唤醒词或终端聊天；health 只返回版本、平台、架构、uptime 与 run-as。文件限根目录和普通文件，写入总长 16 MiB，命令用精确白名单，输出每路 16 KiB（Python 为 96 KiB）。上传不跨连接恢复，崩溃可能留下随机 partial；`overwrite=false` 用硬链接提交，不支持硬链接的文件系统安全拒绝。Windows 只用当前服务身份。Unix 主动创建新会话的程序可能脱离进程组，白名单命令必须由设备所有者信任。可选 SFTP 本次未实现。
+
+### 实测与复现
+
+```sh
+./scripts/env.sh go test -count=1 -p 1 -v ./...
+./scripts/env.sh go vet ./...
+./scripts/env.sh env CGO_ENABLED=1 GOMAXPROCS=2 go test -race -count=1 -p 1 ./internal/engine ./internal/app ./internal/store ./internal/mcp ./internal/gadget ./internal/sshclient
+node --check internal/panel/web/app.js
+node --check internal/panel/web/extensions.js
+./scripts/env.sh env GOOS=windows GOARCH=amd64 go test -c -p 1 -o .cache/gadget-executor-final-windows.test.exe ./internal/gadget
+python3 scripts/gadget-vectors.py
+```
+
+全量 **80 项主测试 PASS，1 项 SKIP，11 个有测试的包全部通过**。`TestFileFIFORejectedWithoutBlocking` 因当前 NAS 不支持 FIFO 跳过。完整日志在本地 `logs/phase3-final-test.log`；`go vet ./...` 退出 0、无输出，日志为 `logs/phase3-final-vet.log`。两份 JavaScript 语法检查通过，Python 脚本全部可解析，shell 语法检查与 `git diff --check` 通过。
+
+| 测试包 | 全量测试耗时 | 竞态检测耗时 |
+| --- | ---: | ---: |
+| internal/app | 17.116s | 6.176s |
+| internal/bundle | 26.350s | — |
+| internal/engine | 3.303s | 4.496s |
+| internal/gadget | 5.973s | 31.765s |
+| internal/mcp | 0.025s | 1.045s |
+| internal/model | 0.023s | — |
+| internal/panel | 0.029s | — |
+| internal/protocol | 0.032s | — |
+| internal/remote | 0.139s | — |
+| internal/sshclient | 0.523s | 8.284s |
+| internal/store | 7.812s | 7.655s |
+
+六包竞态检测通过，无数据竞争，日志 `logs/phase3-final-race.log`。Windows 最终测试二进制交叉编译通过，日志 `logs/phase3-windows-test-build.log` 无输出；该项证明测试代码可编译，Windows 原生 Job Object 行为仍未实测。
+
+Gadget 集成测试使用独立编码的回环 HTTP / Noise 服务端，验证过期令牌刷新、数据库保存先于使用、注册、顶层 invoke 字段、`system.run echo`、分块写入与读取、完整 Noise 重连、401 再刷新，以及最终 response / body chunk 解绑。代理测试拒绝 CONNECT 并核对后续不会直连。文件测试验证真实自启动子进程、当前身份仍走子进程、提前取消、执行中取消、调用截止时间、64 KiB 读取、输出边界、随机上传状态、伪造续传和进程组清理。
+
+SSH 测试使用临时生成密钥与 127.0.0.1 SSH 服务，验证首次及变化指纹均不认证、固定指纹连接、密钥生成与口令导入、策略、输出共用 256 KiB 上限、退出码和取消。App / bundle 回归验证管理员权限、账号隔离、秘密参数拒绝、普通响应脱敏、generic account_save 保护、完整与配置迁移、SQLite / WAL 无测试秘密明文及重启读取。
+
+打包后的 macOS amd64 二进制通过 `scripts/smoke.py`：管理员初始化、账号持久化、Gadget 导入 / 导出 / 保存 / 脱敏、SSH 主机和密钥生成、实际 `gadget-exec` 文件子进程、六个扩展 MCP 工具、仅配置迁移去除材料与私钥、正常 / 强制终止后恢复和 doctor。日志 `logs/phase3-binary-smoke.log`。版本实测输出 `muse-helper v0.2.0-phase3`。全过程仅回环地址与公开假材料。
+
+### 五平台产物
+
+沿用项目内 Go 工具链与 SMB 非 mmap 兼容层，CGO_ENABLED=0、trimpath、-s -w，注入版本 `v0.2.0-phase3`。`scripts/build.sh` 五平台均成功，日志 `logs/phase3-build-<os>-<arch>.log`；两种 Linux 经 `file` 检查为静态 ELF，macOS 为对应架构 Mach-O，Windows 为 x86-64 PE32+。
+
+| 平台 | 二进制字节数 |
+| --- | ---: |
+| linux/amd64 | 14,020,768 |
+| linux/arm64 | 13,107,360 |
+| darwin/amd64 | 14,082,608 |
+| darwin/arm64 | 13,205,026 |
+| windows/amd64 | 14,184,960 |
+
+产物在 `dist/`。每包附当前 README、REPORT、部署 / 协议 / 扩展说明、systemd / Compose 模板，以及 Go、14 个实际链接模块与固定 SDK 的许可证文本。最终归档在文档和提交完成后重新封装；二进制 SHA256 保持不变。当前版本的归档大小、二进制及归档 SHA256、源码提交和文件树记入 `dist/BUILD-MANIFEST.json`，当前五包校验见 `dist/SHA256SUMS` 及每包 sidecar；阶段二旧产物继续留存。
+
+### 未验项与 Muse 验收清单
+
+1. 使用新的测试 Gadget 身份验证真实 Muse 注册、echo、文件往返、断线恢复及令牌刷新，不使用现有三个生产 Gadget；核对本报告列出的 Python 行为差异。
+2. 使用可控 SSH 测试主机，独立核对首次指纹，验证固定后连接、变化报警、只读及显式任意命令、超时、输出与私钥导入；不导出私钥。
+3. 完成 Gadget / SSH 的桌面和手机实际点击、材料文件选择、公钥复制、指纹确认、命令输出、bundle 下载 / 导入。浏览器控制服务返回 native service startup failed 与 browser access host unavailable，本机未能进行 UI 或视觉验收；HTTP 和静态资源已测试。
+4. 在 Linux / ARM、macOS ARM 和 Windows 原生运行对应产物；Windows 尤其执行 Job Object 后代清理测试，Unix 验 root 到非 root 的实际降权与目录权限。当前只原生运行 macOS amd64，FIFO 因 NAS 不支持跳过，实际跨用户降权未执行。
+5. 构建并运行 Docker 镜像，检查非 root UID/GID 65532、bash、挂载权限及只读根目录；`docker compose config --quiet` 已通过，Docker server 实际返回无法连接 `/var/run/docker.sock`，镜像构建 / 运行未验收。
+6. 本次只做本地提交和产物交付；GitHub Actions、Release、GHCR、目标机服务安装和生产部署留待用户明确安排。CI 已包含 Gadget / SSH 竞态包、扩展 JavaScript 检查及 macOS / Windows 原生测试。
 
 ## 阶段一：已完成
 
