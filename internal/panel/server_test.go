@@ -15,6 +15,7 @@ type fakeBackend struct {
 	principal Principal
 	input     json.RawMessage
 	linkUsed  bool
+	response  any
 }
 
 func (f *fakeBackend) HasAdmin(context.Context) (bool, error)   { return f.admin, nil }
@@ -31,6 +32,9 @@ func (f *fakeBackend) Handle(_ context.Context, p Principal, op string, input js
 	f.calls++
 	f.principal = p
 	f.input = append([]byte(nil), input...)
+	if f.response != nil {
+		return f.response, nil
+	}
 	if op == "overview" {
 		return map[string]any{"accounts": []any{map[string]any{"contact": "example@example.invalid", "session": "mock-session", "password": "mock-secret", "proxy": map[string]any{"password": "mock-proxy-secret"}}}}, nil
 	}
@@ -188,5 +192,74 @@ func TestImportInvalidatesOtherPanelSessions(t *testing.T) {
 	}
 	if w := other.request("POST", "/api/call", `{"op":"overview","input":{}}`, "", true); w.Code != 401 {
 		t.Fatal("existing panel session survived import")
+	}
+}
+
+func TestExtensionOperationsRequireAdminAndProtectSecrets(t *testing.T) {
+	c, backend := client(t)
+	ops := []string{
+		"gadget_get", "gadget_save", "gadget_import", "gadget_export", "gadget_start", "gadget_stop",
+		"ssh_hosts", "ssh_host_save", "ssh_host_delete", "ssh_key_generate", "ssh_key_import", "ssh_host_confirm", "ssh_test", "ssh_run",
+	}
+	for _, op := range ops {
+		body := `{"op":"` + op + `","input":{"account_id":"account-one"}}`
+		if w := c.request("POST", "/api/call", body, "", true); w.Code != 401 {
+			t.Fatalf("anonymous %s returned %d", op, w.Code)
+		}
+	}
+	if w := c.request("POST", "/api/login-link", `{"token":"`+strings.Repeat("m", 48)+`"}`, "", true); w.Code != 200 {
+		t.Fatal(w.Code)
+	}
+	for _, op := range ops {
+		before := backend.calls
+		body := `{"op":"` + op + `","input":{"account_id":"account-one"}}`
+		if w := c.request("POST", "/api/call", body, "", true); w.Code != 403 || backend.calls != before {
+			t.Fatalf("login-only link reached %s backend: %d", op, w.Code)
+		}
+	}
+	if w := c.request("POST", "/api/setup", `{"password":"`+strings.Repeat("x", 24)+`"}`, "", true); w.Code != 200 {
+		t.Fatal(w.Code)
+	}
+	for _, op := range ops {
+		body := `{"op":"` + op + `","input":{"account_id":"account-one"}}`
+		if w := c.request("POST", "/api/call", body, "", true); w.Code != 200 {
+			t.Fatalf("administrator %s returned %d: %s", op, w.Code, w.Body.String())
+		}
+	}
+	marker := strings.Repeat("sensitive-", 6)
+	backend.response = map[string]any{
+		"config": map[string]any{"name": "visible-name", "sdk_token": marker, "pairing": map[string]any{"nested": marker}, "identity": map[string]any{"nested": marker}},
+		"hosts":  []any{map[string]any{"private_key": marker, "public_key": "visible-public-key"}},
+	}
+	for _, op := range append([]string{"overview", "account_get"}, ops...) {
+		if op == "gadget_export" || op == "ssh_run" {
+			continue
+		}
+		body := `{"op":"` + op + `","input":{"account_id":"account-one"}}`
+		w := c.request("POST", "/api/call", body, "", true)
+		if w.Code != 200 || strings.Contains(w.Body.String(), marker) || !strings.Contains(w.Body.String(), "visible-public-key") || !strings.Contains(w.Body.String(), "visible-name") {
+			t.Fatalf("%s redaction failed: %d %s", op, w.Code, w.Body.String())
+		}
+	}
+	// Pairing export is a separate, explicit administrator action.
+	backend.response = map[string]any{"pairing": map[string]any{"device_id": "example-device"}}
+	w := c.request("POST", "/api/call", `{"op":"gadget_export","input":{"account_id":"account-one"}}`, "", true)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "example-device") {
+		t.Fatalf("explicit pairing export failed: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestExtensionAssetEmbeddedAndServed(t *testing.T) {
+	c, _ := client(t)
+	w := c.request("GET", "/extensions.js", "", "", false)
+	if w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), "application/javascript") || !strings.Contains(w.Body.String(), "showGadget") || !strings.Contains(w.Body.String(), "showSSH") {
+		t.Fatalf("extension asset unavailable: %d", w.Code)
+	}
+	if !strings.Contains(w.Header().Get("Content-Security-Policy"), "script-src 'self'") {
+		t.Fatal("extension asset lost CSP")
+	}
+	w = c.request("HEAD", "/extensions.js", "", "", false)
+	if w.Code != 200 || w.Body.Len() != 0 || w.Header().Get("Content-Length") == "" {
+		t.Fatal("extension HEAD response invalid")
 	}
 }

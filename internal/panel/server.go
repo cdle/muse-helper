@@ -141,7 +141,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, http.StatusBadRequest, "query", "面板请求不能在地址中传递参数")
 		return
 	}
-	if r.URL.Path == "/" || r.URL.Path == "/app.js" || r.URL.Path == "/style.css" {
+	if r.URL.Path == "/" || r.URL.Path == "/app.js" || r.URL.Path == "/extensions.js" || r.URL.Path == "/style.css" {
 		s.static(w, r)
 		return
 	}
@@ -207,6 +207,9 @@ func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/app.js":
 		path = "web/app.js"
+		contentType = "application/javascript; charset=utf-8"
+	case "/extensions.js":
+		path = "web/extensions.js"
 		contentType = "application/javascript; charset=utf-8"
 	case "/style.css":
 		path = "web/style.css"
@@ -419,7 +422,16 @@ func (s *Server) loginLink(w http.ResponseWriter, r *http.Request, key string, s
 	s.reply(w, 200, map[string]any{"principal": ss.Principal, "csrf": ss.CSRF})
 }
 
-var adminOps = map[string]bool{"overview": true, "account_get": true, "account_save": true, "account_delete": true, "settings_save": true, "login_start": true, "login_continue": true, "login_status": true, "proxy_set": true, "proxy_test": true, "decide": true, "audit": true, "token_create": true, "bundle_export": true, "bundle_import": true, "pause_all": true}
+var adminOps = map[string]bool{
+	"overview": true, "account_get": true, "account_save": true, "account_delete": true,
+	"settings_save": true, "login_start": true, "login_continue": true, "login_status": true,
+	"proxy_set": true, "proxy_test": true, "decide": true, "audit": true, "token_create": true,
+	"bundle_export": true, "bundle_import": true, "pause_all": true,
+	"gadget_get": true, "gadget_save": true, "gadget_import": true, "gadget_export": true,
+	"gadget_start": true, "gadget_stop": true,
+	"ssh_hosts": true, "ssh_host_save": true, "ssh_host_delete": true, "ssh_key_generate": true,
+	"ssh_key_import": true, "ssh_host_confirm": true, "ssh_test": true, "ssh_run": true,
+}
 var scopedOps = map[string]bool{"account_get": true, "login_start": true, "login_continue": true, "login_status": true, "proxy_set": true, "proxy_test": true}
 
 func (s *Server) call(w http.ResponseWriter, r *http.Request, ss session) {
@@ -470,7 +482,9 @@ func (s *Server) call(w http.ResponseWriter, r *http.Request, ss session) {
 		s.mu.Unlock()
 		s.clearCookie(w)
 	}
-	if in.Op == "overview" || in.Op == "account_get" {
+	if in.Op == "overview" || in.Op == "account_get" ||
+		(strings.HasPrefix(in.Op, "gadget_") && in.Op != "gadget_export") ||
+		(strings.HasPrefix(in.Op, "ssh_") && in.Op != "ssh_run") {
 		out = sanitize(out)
 	}
 	s.reply(w, 200, map[string]any{"ok": true, "data": out})
@@ -490,7 +504,7 @@ func sanitize(v any) any {
 		case map[string]any:
 			for k, item := range m {
 				switch strings.ToLower(k) {
-				case "session", "password", "token", "auth_token", "private_key", "login_attempts", "bark_url":
+				case "session", "password", "token", "auth_token", "private_key", "login_attempts", "bark_url", "sdk_token", "pairing", "identity":
 					delete(m, k)
 				case "contact":
 					if str, ok := item.(string); ok {
