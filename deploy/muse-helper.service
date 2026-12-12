@@ -1,0 +1,24 @@
+[Unit]
+Description=muse-helper 审批服务
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=muse-helper
+Group=muse-helper
+StateDirectory=muse-helper
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/muse-helper
+ExecStart=/usr/local/bin/muse-helper serve --data-dir /var/lib/muse-helper --listen 127.0.0.1:8787 --no-open
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/muse-helper
+
+[Install]
+WantedBy=multi-user.target

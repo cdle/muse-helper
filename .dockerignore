@@ -1,0 +1,11 @@
+.git
+.tools
+.cache
+logs
+dist
+state
+*.bundle
+*.key
+*.db*
+codex-brief.md
+go-panel-design.md
