@@ -299,3 +299,94 @@ git diff --check
 ### 待 Muse 验收
 
 真实 Windows 和 macOS Actions 仍需使用含本修复的提交重新运行；在取得结果前不能声称原生发布门禁已通过。工作流继续要求 validate、五平台 build 和两个 native-test 全部成功，保留每包 120 秒截止时间。仅准备中文本地提交；推送、版本标签及发布由 Muse 验收后处理。
+
+## 2026-12-13：迁移 macOS 原生测试镜像并补齐发布失败诊断
+
+### 远端证据与本轮结论
+
+本轮排查 run `49057302101`，标签为 `v0.2.2-phase3`，提交为 `dafc7415204124861575f725abd0eb39efb27986`。重新读取公开 Actions API，确认 validate 和五平台构建成功，Windows 原生测试失败，macOS 原生测试取消，release / image 跳过。Windows 的测试步骤为 `2026-12-13T02:40:03Z` 至 `02:41:10Z`，共 67 秒；现有 annotation 仅提供退出码 1。日志下载接口返回 403，未取得失败包名、测试名或原生堆栈，不能据此认定具体产品缺陷，也没有证据把 Windows 失败归咎于 CI 环境。
+
+macOS 的独立阻断项已确认：GitHub 官方公告将全部 Actions macOS 14 镜像的退役日期定为 **2026-11-02**。本轮将原生矩阵中的 `macos-14` 改为 `macos-15`，保留 arm64。官方依据为 `https://github.com/actions/runner-images/issues/13518` 和 runner-images 的镜像表。公开元数据保存于 `logs/windows-v023-api-recheck/`，官方资料的本地副本位于 `.cache/windows-v023-github-macos-readme.txt`、`.cache/windows-v023-github-macos-issues.txt`。
+
+**本轮尚未定位 run 49057302101 的 Windows 原生失败根因。** 同 Go 版本、同测试参数的 Wine 全量测试连续三轮通过；未对生产 Go 代码或现有 Go 测试作推测性修改。本提交完成可确认的 runner 迁移、失败可观测性和本地排查记录，仍须由下一轮原生 Actions 验证；不能声称 Windows 故障或 Release 已修复完成。
+
+### 修改内容与门禁
+
+- `.github/workflows/release.yml`：原生矩阵使用 `macos-15` / `windows-latest`；测试步骤显式使用 Bash，调用 `scripts/test-native.sh`；失败时上传 `logs/native-test.jsonl`，artifact 名为 `native-test-${{ matrix.runner }}`。
+- `scripts/test-native.sh`：保持 `CGO_ENABLED=0`、`-count=1 -timeout 120s -p 2 ./...`，增加 `-json` 并保存完整输出；管道结束后立即保存 Go 和 tee 的退出码。始终执行诊断，保留 Go 原始失败退出码；日志保存或诊断自身失败也使步骤失败。
+- `scripts/annotate-go-test.cjs`：逐行解析 JSONL，将失败包、测试及子测试名和对应输出尾部写入 `::error` annotation；兼容 panic、构建失败和没有 JSON 失败事件的工具链错误，转义 `%`、CR、LF。每个诊断输出尾部最多保留 2000 个字符，完整输出在 artifact 中。
+- `.gitattributes`：为新增 Bash 脚本固定 LF；`docs/DEPLOYMENT.md` 补充复现入口、日志位置和 Wine 覆盖限制。
+
+`fail-fast: false`、每包 120 秒截止时间、release 对 validate / build / native-test 的依赖保持有效；没有 `continue-on-error`，没有新增跳过 Windows 的条件，没有降低断言或扩大测试时限。
+
+### Windows 平台审计与复现边界
+
+核查了权限位及 Chmod、SQLite WAL / SHM 与关闭顺序、打开文件的删除和重命名、原子上传覆盖与硬链接、符号链接范围限制、盘符和路径分隔符、长路径、Job Object 与取消后代清理、FIFO 构建约束、临时目录回收、端口与 TIME_WAIT、home、CRLF、可执行位和文件锁。
+
+- Windows 已排除 POSIX 0600 / 0700 位断言；前一提交已修复活跃 SQLite SHM 的重复 Chmod。本轮没有证据支持再跳过其他权限处理。Go 的文件句柄 Chmod 具有 Windows 实现，不能把它与不支持的裸 syscall 等同。
+- Gadget 在 publish 前关闭文件，使用 `os.Root` 保持范围约束；`os.SameFile` 对照的两个 FileInfo 均来自句柄查询。没有证据支持删除这些校验。Windows 取消测试使用实际进程句柄与等待，专属 Job Object 回归在 Wine 中实际通过。
+- 测试监听器使用回环随机端口；路径由临时目录和 `filepath` 构造，FIFO 测试按 Unix 构建约束编入。没有发现能够从源码证明会导致本轮原生失败的 Unix 假设。
+- Wine 在 NAS 上不能创建部分符号链接；除顶层 skip 外，部分顶层 pass 的测试也未执行其链接分支。真实 NTFS 的链接、ACL、进程调度及 Windows Git Bash 行为仍需原生验证。尝试连接家中 Windows 主机的 SSH 超时，未在该主机执行测试。
+
+只读审计记录在 `.cache/windows-v023-gadget-audit.md`、`.cache/windows-v023-storage-audit.md`；它们是排查依据，不是原生 Windows 通过或 CI 环境错误的证明。
+
+初期三轮 Wine `-p 2` 出现包内所有测试 PASS 后的 `Test I/O incomplete 12s after exiting` / `exec: WaitDelay expired before I/O complete`，失败包分别涉及 app / engine，没有 fail test 事件。这与宿主等待兼容层输出管道 EOF 有关，未当作 Windows 原生失败已复现。将本项目专用 Wine server 单独启动并把其标准流指向 DEVNULL 后，该管道症状消失，随后同版本三轮全量均通过；没有修改产品进程行为或 Go 测试以绕过此现象。初期失败日志 `logs/windows-v023-wine-p2-round{1,2,3}.jsonl` 继续保留。
+
+### 工具链与实测结果
+
+上轮本地工具链是 Go 1.27.5，CI 按 `go.mod` 使用 Go 1.26.0。本轮下载并校验官方 Go **1.26.0 darwin/amd64**，SDK 位于 `.tools/go126/go`，归档 SHA256 为 `1ca28b7703cbea05a65b2a1d92d6b308610ef92f8824578a0874f2e60c9d5a22`。NAS 上标准 linker 出现 mmap / SIGBUS，使用 Go SDK 自带的普通文件读写实现构建项目内 compile / link 兼容工具，SDK 源码未改；CI 继续使用标准 SDK。所有工具、Wine prefix、缓存、临时文件和日志均留在本项目 NAS 目录，Go 命令顺序执行。
+
+本地同版本入口为 `.cache/env-go126.sh`，Windows 执行器为 `.cache/windows-wine-exec.sh`；后者将 TMP、TEMP、TMPDIR、GOTMPDIR 指向带 `Z:` 盘符的项目内目录。
+
+```sh
+# macOS：与 CI 共用包装脚本及完整参数。
+./.cache/env-go126.sh bash scripts/test-native.sh
+./.cache/env-go126.sh go vet ./...
+
+# Windows：同版本交叉编译后，经 Wine 运行；此命令连续执行三轮。
+./.cache/env-go126.sh env GOOS=windows GOARCH=amd64 go test -json -count=1 -timeout 120s -p 2 -exec=/Volumes/nas/a1708/muse/muse-helper/.cache/windows-wine-exec.sh ./...
+
+# 针对本轮 macOS 清理失败的原断言重复验证。
+./.cache/env-go126.sh go test -json -count=10 -timeout 120s -p 2 -run '^TestExtensionCredentialsEncryptedInSQLite$' ./internal/bundle
+
+bash -n scripts/test-native.sh
+node --check scripts/annotate-go-test.cjs
+git diff --check
+```
+
+| 执行环境 / 检查 | 有测试的包通过 | 顶层用例通过 / 跳过 | 退出码 | 实测总用时 |
+| --- | ---: | ---: | ---: | ---: |
+| Go 1.26 Windows amd64 / Wine，第 1 轮 | 13 | 82 / 2 | 0 | 未单独记录墙钟总用时 |
+| 同上，第 2 轮 | 13 | 82 / 2 | 0 | 62.209s |
+| 同上，第 3 轮 | 13 | 82 / 2 | 0 | 61.508s |
+| Go 1.26 macOS amd64 原生，最终全量复跑 | 13 | 85 / 2 | 0 | 51.474s |
+| Go 1.26 macOS vet | — | — | 0 | 50.395s |
+| macOS 密文持久化单例，连续 10 次 | 1 | 10 / 0 | 0 | 19.732s |
+
+Windows 三轮 stderr 均为 0 字节；vet 日志为 0 字节。`cmd/muse-helper` 无测试文件，不计入 13 个测试包。成功日志为 `logs/windows-v023-go126-wine-p2-round{1,2,3}.jsonl`、`logs/windows-v023-go126-darwin-p2-final.jsonl`，包装脚本输出为 `logs/windows-v023-macos-go126-native-wrapper-final.log`，vet 输出为 `logs/windows-v023-macos-go126-vet.log`。各次退出码和耗时另见 `logs/windows-v023-go126-wine-p2-results.json`、`logs/windows-v023-local-verification-results.json`、`logs/windows-v023-macos-final-result.json`、`logs/windows-v023-macos-bundle-repeat-results.json`。Windows 全量实际完成了所有测试包的交叉编译与兼容层运行。
+
+顶层测试总数差异已按本轮 JSON 事件复核：Windows 编入 84 个，macOS 编入 87 个。
+
+| 用例 | Windows / Wine | macOS |
+| --- | --- | --- |
+| `gadget.TestWindowsJobCancellationAndDescendantCleanup` | 通过 | 未编入 |
+| `gadget.TestProcessGroupCancellationAndBackgroundCleanup` | 未编入 | 通过 |
+| `gadget.TestRunAsRejectsRootAndUnprivilegedSwitch` | 未编入 | 通过 |
+| `gadget.TestFileFIFORejectedWithoutBlocking` | 未编入 | NAS 不支持 FIFO，跳过 |
+| `fsutil.TestOpenRegularFIFORejectedWithoutBlocking` | 未编入 | NAS 不支持 FIFO，跳过 |
+| `gadget.TestExecutorSystemRunLimits` | 原有 Unix shell 检查跳过 | 通过 |
+| `store.TestSymlinkKeyRejected` | Wine 无法创建符号链接，跳过 | 通过 |
+
+共同用例中的其余顶层结果一致。82 与 85 的差额来自构建约束和上述共同用例的 skip 差异，没有新增或删除测试。
+
+### macOS 初次失败与诊断自身验证
+
+macOS 第一次同版本全量运行退出 1：`TestExtensionCredentialsEncryptedInSQLite` 在临时目录清理时报告 `unlinkat .../muse-helper.db: resource busy`，记录总用时 `166.722s`。测试主体没有查询、密文、重开或已检查的初始 Close 断言失败；审计未发现 Cleanup / Close 顺序错误或遗留 Rows / 文件对象。测试退出后对残留数据库执行 lsof 无结果，但这不能证明故障当时没有句柄，也不能据此认定一定是 NAS 问题。
+
+保持代码、断言、清理与时限不变，该单例连续 10 次通过，随后原有 `-count=1 -timeout 120s -p 2 ./...` 全量复跑通过。首次失败日志 `logs/windows-v023-go126-darwin-p2.jsonl` 和 `.cache/windows-v023-cleanup-audit.md` 保留，未通过跳过、重试包装或删除清理掩盖；它不是 Windows 原生根因的证据。新 annotation 脚本在此次实际失败中正确输出了失败测试及包名。
+
+Bash / Node 语法检查、PyYAML 完整解析与矩阵、Bash、CGO、发布依赖、无 continue-on-error 和 LF 断言均通过。诊断脚本的 7 组成功 / 失败场景、4 组 tee / Node 故障注入，以及独立复核的 6 组场景全部通过；验证了测试失败、子测试、panic、JSON / 非 JSON 构建失败、缺少工具、输出转义及原始退出码保留。另用既有真实失败 Wine 日志验证 annotation 输出。证据在 `.cache/windows-v023-native-ci-harness/`、`.cache/native-ci-independent-review/` 和 `.cache/windows-v023-ci-final-review.md`。
+
+### 待 Muse 验收
+
+本轮只作中文本地提交，不推送、不创建或移动标签。Muse 复核后负责推 main、打 `v0.2.3-phase3` 并观察 Actions。必须确认 `macos-15` 实际启动、两个原生测试均通过；若 Windows 再失败，读取新增公开 error annotations 中的包名 / 测试名及输出继续定位，并结合失败 JSONL artifact。真实 Windows / Git Bash、本次 macOS arm64 runner、Linux FIFO 运行和实际 Release 均未由本地验证替代。Windows 故障定位和最终发布验收仍未完成。

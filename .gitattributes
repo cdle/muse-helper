@@ -1,0 +1,2 @@
+# Git Bash must read LF line endings when native tests run on Windows.
+scripts/test-native.sh text eol=lf

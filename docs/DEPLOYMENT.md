@@ -59,6 +59,18 @@ Linux 可将二进制放入 /usr/local/bin，创建仅运行此服务的 muse-he
 
 Gadget 的运行目录与文件权限、SSH 指纹确认、MCP 工具及 SDK 行为差异见 [EXTENSIONS.md](EXTENSIONS.md)。systemd 的受限写目录与 Docker 的只读根文件系统会进一步约束 Gadget 文件和命令；需操作其他路径时由部署者显式配置允许的挂载和目录。
 
+## 发布门禁与原生测试诊断
+
+发布前必须通过 Linux validate、五平台构建，以及 `macos-15`（arm64）和 `windows-latest` 的原生测试。原生测试使用 `go.mod` 指定的工具链、`CGO_ENABLED=0` 和 `go test -json -count=1 -timeout 120s -p 2 ./...`。可在项目根目录用 Bash 执行相同入口：
+
+```sh
+CGO_ENABLED=0 bash scripts/test-native.sh
+```
+
+Windows Actions 显式使用 Git Bash；脚本固定 LF 行尾。测试输出保存为 `logs/native-test.jsonl`；失败时，包名、测试名和对应错误尾部写入 Actions error annotations，完整日志另存为失败 job 的 artifact。测试、日志保存或诊断脚本失败都会使该步骤失败，Release 继续等待全部门禁通过。
+
+Wine 可用于复现 Windows 二进制行为，但无法替代原生 Windows 验收；文件系统链接、ACL 和进程行为的覆盖限制必须随本地结果说明。排查时应同时核对 Go 版本、`-count=1` 和 `-p 2`，避免将不同工具链或兼容层差异当作原生 CI 的错误证据。
+
 ## macOS SMB 工作区构建
 
 本次工作区在 SMB 卷上，Go 的缓存索引、模块读锁和编译器 mmap 读取分别出现过不兼容。`scripts/env.sh` 将工具链、缓存与临时目录固定在项目中，并关闭 goindex。顺序执行 Go 命令可避免并发模块读锁冲突。若再遇到编译器 SIGBUS，可运行：

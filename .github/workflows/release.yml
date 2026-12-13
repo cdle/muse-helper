@@ -86,7 +86,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-14, windows-latest]
+        runner: [macos-15, windows-latest]
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -97,9 +97,17 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: 原生测试
+        shell: bash
         env:
           CGO_ENABLED: '0'
-        run: go test -count=1 -timeout 120s -p 2 ./...
+        run: bash scripts/test-native.sh
+      - name: 保存原生测试失败日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-test-${{ matrix.runner }}
+          path: logs/native-test.jsonl
+          if-no-files-found: warn
   release:
     needs: [validate, build, native-test]
     runs-on: ubuntu-latest
