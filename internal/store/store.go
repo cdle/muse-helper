@@ -446,8 +446,8 @@ type adminHash struct {
 }
 
 func (s *Store) SetAdmin(ctx context.Context, pass string) error {
-	if len(pass) < 12 || len(pass) > 1024 {
-		return errors.New("管理员密码应为 12–1024 字节")
+	if len(pass) == 0 || len(pass) > 1024 {
+		return errors.New("管理员密码不能为空且不超过 1024 字节")
 	}
 	salt := make([]byte, 16)
 	if _, err := io.ReadFull(rand.Reader, salt); err != nil {

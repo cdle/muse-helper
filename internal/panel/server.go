@@ -357,8 +357,8 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request, key string, ss se
 		s.fail(w, 409, "setup_done", "管理员已设置，请登录")
 		return
 	}
-	if len(in.Password) < 12 || len(in.Password) > 1024 {
-		s.fail(w, 400, "password", "管理员密码应为 12–1024 字节")
+	if len(in.Password) == 0 || len(in.Password) > 1024 {
+		s.fail(w, 400, "password", "管理员密码不能为空且不超过 1024 字节")
 		return
 	}
 	if s.limited(r) {

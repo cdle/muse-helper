@@ -250,8 +250,8 @@ func readSecret(path string) (string, error) {
 	}
 	v := strings.TrimRight(string(b), "\r\n")
 	clear(b)
-	if len(v) < 12 {
-		return "", errors.New("密钥文件内容过短")
+	if len(v) == 0 {
+		return "", errors.New("密钥文件内容不能为空")
 	}
 	return v, nil
 }

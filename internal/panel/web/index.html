@@ -4,7 +4,7 @@
 <header><a class="brand" href="/">muse-helper<span>审批控制台</span></a><div class="header-actions"><span id="session-label"></span><button id="refresh" class="quiet" hidden>刷新</button><button id="logout" class="quiet" hidden>退出</button></div></header>
 <main>
 <section id="notice" role="status" hidden></section>
-<section id="auth" class="auth-card" hidden><p class="eyebrow">本机管理面板</p><h1 id="auth-title">登录控制台</h1><p id="auth-description">输入面板管理员密码。</p><form id="auth-form"><label>管理员密码<input type="password" id="admin-password" name="password" autocomplete="current-password" required maxlength="1024"></label><p class="help" id="setup-help" hidden>首次设置至少 12 个字符。此密码只用于管理 muse-helper。</p><button type="submit" id="auth-submit">登录</button></form></section>
+<section id="auth" class="auth-card" hidden><p class="eyebrow">本机管理面板</p><h1 id="auth-title">登录控制台</h1><p id="auth-description">输入面板管理员密码。</p><form id="auth-form"><label>管理员密码<input type="password" id="admin-password" name="password" autocomplete="current-password" required maxlength="1024"></label><p class="help" id="setup-help" hidden>首次设置可为任意长度的非空密码。此密码只用于管理 muse-helper。</p><button type="submit" id="auth-submit">登录</button></form></section>
 <section id="app" hidden>
 <div class="page-heading"><div><p class="eyebrow">自动审批</p><h1>账号与运行状态</h1><p id="protocol-status" role="status" hidden></p></div><div class="heading-actions"><button id="pause-all" class="danger">全部暂停</button><button id="add-account">添加账号</button></div></div>
 <div id="restricted-note" class="info" hidden>此一次性链接仅允许配置指定账号的登录与代理。</div>

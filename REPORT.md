@@ -446,3 +446,11 @@ Bash / Node 语法检查、PyYAML 完整解析与矩阵、Bash、CGO、发布依
 回环验证使用 4 个独立的临时面板，每个面板只有一个停用的虚构账号。面板及上游地址均为 `127.0.0.1` 的临时端口。管理员面板与单账号 MCP 共比对 6 轮，依次得到 `disabled`、`profile_missing`、`profile_unverified`、`invalid_config`、`profile_unverified`、`mock`。中间三轮在同一进程中读取、删除和恢复离线样本的临时副本。两端结果逐轮一致，worker 数均为 0，上游收到 0 次连接。4 个进程均正常退出，临时数据已清理。
 
 可用 `go test -count=1 -run '^Test(ProtocolStatusAndClientChecks|ProfileSizeBoundary|ProtocolStatusIsLocalAndConsistent)$' ./internal/remote ./internal/app` 复现配置边界和两个接口的一致性检查。`local_checks_passed` 仅用合成数据在本地验证。仓库里的样本仍为 `audited=false`。真实服务兼容性和 VM 连接仍待 Muse 验收。
+
+## 2026-12-13 去掉密码最小位数限制
+
+管理员要求不再限制面板密码设置位数，一位密码也要能接受。经全仓检索，账号登录密码、代理密码、SSH 私钥口令原本就没有最短位数限制；存在最小限制的是管理员首次设置、SQLite 管理员记录，以及同类迁移加密口令。当前四处统一只拒绝空值，并保留既有 1024 字节输入上限：`internal/panel/server.go`、`internal/store/store.go`、`internal/bundle/bundle.go` 和 `internal/cli/cli.go`。CLI 一次读取的 MCP 令牌也走同一个密钥文件辅助函数，因此允许单个字符，但仍拒绝空文件。两次输入一致等前端安全无关校验保留。
+
+首次设置提示改为“可为任意长度的非空密码”；README 和迁移文档同步去掉“至少 12”的说明。新增管理员设置、存储层、迁移口令和 CLI 密钥文件的单字符正向测试，同时验证空值仍被拒绝；面板用例先在未初始化状态确认空密码返回 400，再确认一位密码返回 200。
+
+本地使用 Go 1.26.0 执行 `go test -json -count=1 -timeout 120s -p 2 ./...`：13 个有测试的包全部通过，177 个顶层用例通过，原有 2 个 FIFO 用例因当前 NAS 不支持 FIFO 跳过，0 个失败。`go vet ./...` 无输出。日志分别为 `logs/password-limit-go-test.jsonl` 和 `logs/password-limit-go-vet.log`。

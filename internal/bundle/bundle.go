@@ -126,8 +126,8 @@ func Open(data []byte, passphrase string) (model.Snapshot, error) {
 	return snapshot, nil
 }
 func checkPassphrase(passphrase string) error {
-	if len(passphrase) < 12 || len(passphrase) > 1024 {
-		return errors.New("bundle 口令应为 12–1024 字节")
+	if len(passphrase) == 0 || len(passphrase) > 1024 {
+		return errors.New("bundle 口令不能为空且不超过 1024 字节")
 	}
 	return nil
 }

@@ -13,7 +13,7 @@ Go 单二进制审批控制台。用于多账号、每账号多 VM 的网络审�
 ./muse-helper serve --data-dir ./state
 ```
 
-默认绑定 `127.0.0.1:8787` 并打开浏览器。首次访问设置至少 12 字符的管理员密码，再添加账号、配置代理。自动打开浏览器不适用时加 `--no-open`。Windows 使用 `muse-helper.exe`。
+默认绑定 `127.0.0.1:8787` 并打开浏览器。首次访问设置任意长度的非空管理员密码，再添加账号、配置代理。自动打开浏览器不适用时加 `--no-open`。Windows 使用 `muse-helper.exe`。
 
 真实协议字段尚待 Muse 验收。默认启动仅供面板配置；真实请求需同时提供经审核的 profile 和 `--enable-live`。本地 `--mock` 模式强制所有端点为回环地址。协议假设与验收步骤见 [docs/PROTOCOL.md](docs/PROTOCOL.md)。
 
