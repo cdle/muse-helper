@@ -12,13 +12,13 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
-	"os"
 	"reflect"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"muse-helper/internal/fsutil"
 	"muse-helper/internal/model"
 	"muse-helper/internal/protocol"
 )
@@ -42,7 +42,7 @@ func New(cfg Config, p model.Proxy) (*Client, error) {
 	profile := MockProfile()
 	if cfg.ProfileFile != "" {
 		profile = Profile{}
-		f, e := os.Open(cfg.ProfileFile)
+		f, e := fsutil.OpenRegular(cfg.ProfileFile)
 		if e != nil {
 			return nil, errors.New("无法读取协议配置")
 		}

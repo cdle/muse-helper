@@ -44,7 +44,7 @@ func runFileOperation(request fileRequest) map[string]any {
 	if err != nil || relative == "." {
 		return failure("path is outside configured root or is not a file")
 	}
-	root, err := os.OpenRoot(request.Root)
+	root, err := openDirectory(request.Root)
 	if err != nil {
 		return failure("configured root is unavailable")
 	}
@@ -177,7 +177,7 @@ func writeFile(root *os.Root, relative, path, partial string, p map[string]json.
 			return failure("could not create parent directories")
 		}
 	}
-	parentRoot, err := root.OpenRoot(parentOrDot(parent))
+	parentRoot, err := openDirectoryInRoot(root, parentOrDot(parent))
 	if err != nil {
 		return failure("destination directory is unavailable")
 	}

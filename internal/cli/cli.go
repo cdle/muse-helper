@@ -22,6 +22,7 @@ import (
 
 	"muse-helper/internal/app"
 	"muse-helper/internal/bundle"
+	"muse-helper/internal/fsutil"
 	"muse-helper/internal/gadget"
 	"muse-helper/internal/mcp"
 	"muse-helper/internal/model"
@@ -221,7 +222,7 @@ func parse(f *flag.FlagSet, args []string) error {
 	return nil
 }
 func readLimited(path string, max int64) ([]byte, error) {
-	f, err := os.Open(path)
+	f, err := fsutil.OpenRegular(path)
 	if err != nil {
 		return nil, errors.New("无法读取文件")
 	}

@@ -38,19 +38,19 @@ type Executor struct {
 
 func NewExecutor(cfg model.GadgetConfig) (*Executor, error) {
 	dangerous := cfg.AllowSystemRun || cfg.AllowFileRead || cfg.AllowFileWrite
-	acct, err := resolveAccount(cfg.RunAs, dangerous)
-	if err != nil {
-		return nil, err
-	}
 	if dangerous {
 		if !filepath.IsAbs(cfg.Root) {
 			return nil, errors.New("Gadget 文件根目录必须是绝对路径")
 		}
-		root, err := os.OpenRoot(cfg.Root)
+		root, err := openDirectory(cfg.Root)
 		if err != nil {
 			return nil, errors.New("Gadget 文件根目录不可访问")
 		}
 		root.Close()
+	}
+	acct, err := resolveAccount(cfg.RunAs, dangerous)
+	if err != nil {
+		return nil, err
 	}
 	cfg.AllowedCommands = append([]string(nil), cfg.AllowedCommands...)
 	return &Executor{cfg: cfg, account: acct, started: time.Now()}, nil

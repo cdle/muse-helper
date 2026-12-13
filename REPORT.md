@@ -220,3 +220,42 @@ Docker Compose 配置与 Dockerfile 的 RUN shell 语法已检查；本机 Docke
 4. 完成浏览器桌面 / 手机布局、一次性登录链接、bundle 下载 / 导入与复制部署说明的交互验收；全过程不在日志或报告记录真实凭据。
 5. 在目标 Linux / ARM、macOS ARM 与 Windows 运行对应二进制，实际构建 / 启动 Docker 镜像，确认数据目录权限和正常 / 异常退出恢复；再由用户决定 GitHub 推送与发布。
 6. 阶段二验收通过后，同线程进入官方 SDK Gadget 核心重写与内置 SSH；使用新测试身份，保留上游许可证，继续隔离现有生产 gadget。
+
+## 2026-12-13：修复 CI 的 FIFO 路径阻塞
+
+用户报告 GitHub Actions run `48984791437` 的 validate 步骤在 `go test` 默认十分钟截止时间处失败。根因是 `TestFileFIFORejectedWithoutBlocking` 将 FIFO 作为根目录传入 `NewExecutor`；Unix 的 `os.OpenRoot` 先打开末级路径、再验证目录类型，打开无写入端的 FIFO 会阻塞，无法走到类型检查。
+
+### 修复及路径审计
+
+- Gadget 三处目录入口全部改为先 `Stat` 并要求 `IsDir()`：执行器构造、文件工作进程根目录、上传父目录。普通文件、FIFO 及指向它们的符号链接在调用 `OpenRoot` 前即被拒绝。
+- 实际打开时保留路径末尾的 `/.`，要求目标在 Unix 路径遍历中就是目录；即使预检后被替换成 FIFO，也会拒绝而非阻塞。根内相对路径继续使用 `Root.Stat` / `Root.OpenRoot`，保留原有符号链接范围限制。目录检查提前于 run-as 解析，回归测试明确断言目录错误，避免 root 用户的身份拒绝掩盖路径覆盖。
+- 另外发现 CLI bundle 导入和协议 profile 读取直接 `os.Open`，同样可能被 FIFO 卡住，已统一改用 `fsutil.OpenRegular`：打开前要求普通文件，Unix 使用 `O_NONBLOCK` 实际打开，再检查文件描述符的类型后才读取。普通文件的符号链接仍允许；密钥读取原有的禁止符号链接规则保留。
+- Gadget 普通文件操作原本已使用 `O_NOFOLLOW|O_NONBLOCK` 并在打开后验证普通文件，本次保留。Store 数据库与主密钥已有非符号链接、普通文件预检，数据目录为私有目录；其路径打开仍沿用原有私有目录信任边界，没有把它们改写为抵御目录所有者并发替换的接口。CLI 与 Store 的新文件输出使用 `O_CREATE|O_EXCL`，已有 FIFO 会被拒绝。命令起始目录使用系统 `chdir`，非目录会被拒绝。本次修复针对特殊文件打开阻塞，不为网络文件系统自身的 I/O 停顿提供时限保证。
+- FIFO 回归改为有五秒截止时间的独立子进程，覆盖文件读取、执行器根目录、工作进程根目录、上传父目录、FIFO 符号链接，以及绕过预检直接验证实际目录打开的替换窗口防护。另补普通文件根目录、有效目录、目录符号链接范围、CLI 读取限额和完整 profile 加载回归。
+- GitHub Actions 的常规、race、macOS / Windows 原生测试命令均显式设置 `-timeout 120s`。
+
+### 本机实测命令与结果
+
+所有命令在本项目 NAS 目录执行，工具链为 `go1.27.5 darwin/amd64`，下载、缓存、日志和构建产物仍留在项目内。
+
+```sh
+./scripts/env.sh go test -count=1 -timeout 120s -p 1 -v ./internal/gadget
+./scripts/env.sh go test -count=1 -timeout 120s -p 1 -json ./...
+./scripts/env.sh go vet -p 1 ./...
+./scripts/env.sh env GOOS=linux GOARCH=amd64 go test -c -p 1 -o .cache/fifo-gadget-linux-amd64.test ./internal/gadget
+./scripts/env.sh env GOOS=windows GOARCH=amd64 go test -c -p 1 -o .cache/fifo-gadget-windows-amd64.test.exe ./internal/gadget
+git diff --check
+```
+
+- 上述测试、vet、两次测试二进制构建和差异检查均以退出码 0 完成。全量测试 13 个有测试的包通过，85 个顶层测试通过、2 个 FIFO 测试跳过；全量测试 stderr 与 vet 日志均为 0 字节。
+- Gadget 包全量测试输出耗时 `6.061s`；新普通文件、目录及符号链接范围回归均通过。NAS 上 `Mkfifo` 返回 `operation not supported`，因此 `TestFileFIFORejectedWithoutBlocking` 与 `TestOpenRegularFIFORejectedWithoutBlocking` 明确 SKIP，没有把本机结果当作 Linux FIFO 运行验证。
+- 日志：`logs/fifo-gadget-test.log`、`logs/fifo-full-test.jsonl`、`logs/fifo-full-test.stderr`、`logs/fifo-test-summary.json`、`logs/fifo-vet.log`、`logs/fifo-linux-build.log`、`logs/fifo-windows-build.log`。构建日志均为 0 字节。日志与产物均按现有规则忽略，不进入提交。
+
+| 测试二进制 | 实测字节数 | 文件检查 | SHA256 |
+| --- | ---: | --- | --- |
+| `.cache/fifo-gadget-linux-amd64.test` | 19,514,428 | x86-64 静态链接 ELF | `b3bd03bae2e6263c3865dfca34cc8b978f575241bc75fd7124c3456730bce2db` |
+| `.cache/fifo-gadget-windows-amd64.test.exe` | 19,646,464 | x86-64 PE32+ | `a6aee66449b0421c73aa68bd370f748eeb24f94d6537c6c22754e015e14515a6` |
+
+### 待 Muse 验收
+
+本机 Docker daemon 不可连接，未运行 Linux / Windows 测试二进制，也未重跑远端 Actions。Muse 需在支持 FIFO 的 Linux 文件系统执行上述全量限时测试，确认两项 FIFO 回归实际运行并通过，再重跑 validate 与发布工作流。本次仅准备中文本地提交，不推送、不创建或移动标签；推送与重新打标签由 Muse 验收后统一处理。
