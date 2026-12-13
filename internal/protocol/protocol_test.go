@@ -22,7 +22,8 @@ func TestNoiseFixedVector(t *testing.T) {
 		t.Fatal(e)
 	}
 	v := map[string]string{}
-	for _, l := range strings.Split(string(b), "\n") {
+	vector := strings.ReplaceAll(string(b), "\r\n", "\n")
+	for _, l := range strings.Split(vector, "\n") {
 		p := strings.SplitN(l, "=", 2)
 		if len(p) == 2 {
 			v[p[0]] = p[1]

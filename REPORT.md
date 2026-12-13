@@ -390,3 +390,23 @@ Bash / Node 语法检查、PyYAML 完整解析与矩阵、Bash、CGO、发布依
 ### 待 Muse 验收
 
 本轮只作中文本地提交，不推送、不创建或移动标签。Muse 复核后负责推 main、打 `v0.2.3-phase3` 并观察 Actions。必须确认 `macos-15` 实际启动、两个原生测试均通过；若 Windows 再失败，读取新增公开 error annotations 中的包名 / 测试名及输出继续定位，并结合失败 JSONL artifact。真实 Windows / Git Bash、本次 macOS arm64 runner、Linux FIFO 运行和实际 Release 均未由本地验证替代。Windows 故障定位和最终发布验收仍未完成。
+
+## 2026-12-13 修复 Noise 固定向量在 CRLF 检出下的解析失败
+
+`v0.2.3-phase3`（`6f55442`）的 Actions run `49067738611` 中，validate、五平台 build 和 macOS 原生测试通过。Windows job `150934652378` 的注释显示 `TestNoiseFixedVector` 在 `protocol_test.go` 第 31 行调用 `unhex`，第 15 行触发 `encoding/hex: invalid byte: U+000D`。Release 和 image 跳过。
+
+`git ls-files --eol` 显示 `testdata/noise-xx.txt` 在索引和本机工作区均为 LF。`git check-attr text eol` 显示该文件两项均为 `unspecified`，`.gitattributes` 只对 `scripts/test-native.sh` 固定 LF。用 `git -c core.autocrlf=false` 和 `true` 分别执行 `checkout-index`，得到 1,137 字节的 LF 副本和 1,152 字节的 CRLF 副本。两者只差 15 个行尾 CR。旧解析按 `\n` 切行，导致 `init_static` 的 64 个十六进制字符后多出一个 `\r`。
+
+用 Go 1.26.0、`CGO_ENABLED=0` 和 `GOOS=windows GOARCH=amd64 go test -c -o <输出文件> ./internal/protocol` 分别构建修复前后的测试程序。在两份检出的 `internal/protocol` 目录中用 Wine 运行 `-test.run=^TestNoiseFixedVector$ -test.count=1 -test.timeout=120s`。旧版读 LF 通过，读 CRLF 在相同两行复现相同 panic。新版读两份均通过。`internal/protocol/protocol_test.go` 仅在切行前将 `\r\n` 替换为 `\n`。固定向量、十六进制解码、全部断言和发布门禁均保留。
+
+| 本地验证 | 结果 |
+| --- | --- |
+| macOS amd64 `go test -count=1 -timeout 120s -p 2 -v ./internal/protocol` 和 `go vet ./...` | 协议包 3 项全通过，vet 无输出 |
+| macOS amd64 `go test -json -count=1 -timeout 120s -p 2 ./...` | 13 包通过，85 个顶层用例通过，NAS 不支持 FIFO，原有 2 项跳过 |
+| 完整 CRLF 检出下 `GOOS=windows GOARCH=amd64 go test -json -count=1 -timeout 120s -p 2 -exec="$PROJECT_ROOT/.cache/windows-wine-exec.sh" ./...` | 13 包通过，82 个顶层用例通过，原有 Unix shell 和符号链接用例跳过 |
+
+`PROJECT_ROOT` 指向项目根目录。前两次全量模拟漏设 Windows 编译目标，宿主程序无法使用 Windows 临时路径，结果作废。最终运行已核对 `go env` 的目标平台、CRLF 副本中的 `go.mod` 和向量的 15 个 CRLF。`TestNoiseFixedVector` 和 Windows 专属 `TestWindowsJobCancellationAndDescendantCleanup` 均通过。日志以 `logs/noise-eol-49067738611-` 为前缀，最终全量记录为 `macos.jsonl` 和 `win-amd64-crlf.jsonl`。
+
+### 待 Muse 验收
+
+仅作本地提交。由 Muse 独立复核后推送 main 并打递增标签，再确认原生 Windows 测试和 GitHub Release 实际发布结果。
