@@ -259,3 +259,43 @@ git diff --check
 ### 待 Muse 验收
 
 本机 Docker daemon 不可连接，未运行 Linux / Windows 测试二进制，也未重跑远端 Actions。Muse 需在支持 FIFO 的 Linux 文件系统执行上述全量限时测试，确认两项 FIFO 回归实际运行并通过，再重跑 validate 与发布工作流。本次仅准备中文本地提交，不推送、不创建或移动标签；推送与重新打标签由 Muse 验收后统一处理。
+
+## 2026-12-13：修复 Windows SQLite 共享内存属性冲突
+
+发布工作流 run `49049861346` 对应标签 `v0.2.1-phase3`、提交 `66439c229f8c71986395d21e1e1412507dcb31a0`。保存的 Actions 元数据显示 validate 和五平台构建成功，Windows native-test 失败，macOS native-test 被取消，release / image 未执行。Windows 原生 stdout 的下载接口仍返回 403 / 404，现有注释只有退出码 1，因此以下诊断来自本地 Windows 二进制在 Wine 中的复现，不是已读取远端原生堆栈。
+
+### 复现与修改
+
+- 在项目内配置 Wine `11.23`，使用本机 `go1.27.5 darwin/amd64` 交叉编译 Windows amd64 测试二进制。工具、Wine prefix、临时文件及日志全部留在本项目 NAS 目录。
+- 修改前 Store 的 12 个测试因同一错误失败：`chmod ...\\muse-helper.db-shm: Sharing violation.`；Gadget 的管理器测试随 Store 初始化失败。直接从包目录运行已排除测试向量相对路径问题。Gadget 文件操作、取消、截止时间和 Windows Job Object 后代清理在该环境中原本就能通过，没有证据将此次错误归因于这些路径。
+- `Store.privateFiles` 在 SQLite 建立 WAL 共享内存后，再通过路径对数据库、WAL、SHM 和主密钥调用 `Chmod(0600)`。Windows 的 Chmod 只设置只读属性，不收紧 ACL；对活跃 WAL-index 重复写属性会遇到共享冲突。现仅在 Windows 跳过这组重复属性写入，Unix 的 0600 设置、打开前普通文件检查、主密钥读取及数据库初始文件处理保留。
+- 部署文档明确 Windows 使用现有及继承的文件系统 ACL，程序不会自动配置私密 DACL，部署者需限制数据目录权限。参考 Go 官方 `os.Chmod` 文档：`https://pkg.go.dev/os#Chmod`。
+- 复用现有 Store 集成测试覆盖真实 WAL/SHM 创建、账号保存及重开，没有新增只检查平台分支的测试。修改后独立运行 Store（`18.39s`）与 Gadget（`16.16s`）均退出 0；Store 的符号链接密钥用例因 Wine 文件系统不支持创建链接而 SKIP。
+
+### 全量验证
+
+全量兼容层测试的执行器将 TMP、TEMP、TMPDIR、GOTMPDIR 都设为带 `Z:` 盘符的项目内临时目录。早期两轮全量运行仅设置了部分变量，导致 Gadget 收到缺少盘符的宿主临时路径；这些失败保留在原日志中，不计为验证通过。另一轮并行启动 macOS Go 命令遇到 NAS 模块缓存 RLock 错误，最终验证改为顺序执行。
+
+```sh
+./scripts/env.sh env GOOS=windows GOARCH=amd64 go test -count=1 -timeout 120s -p 1 -exec=/Volumes/nas/a1708/muse/muse-helper/.cache/windows-wine-exec.sh -json ./...
+./scripts/env.sh go test -count=1 -timeout 120s -p 1 -json ./...
+./scripts/env.sh go vet -p 1 ./...
+git diff --check
+```
+
+上述测试与 vet 顺序执行并全部退出 0，`git diff --check` 通过。两次全量测试的 stderr 和 vet 日志均为 0 字节。
+
+| 执行环境 | 通过的测试包 | 顶层用例通过 / 跳过 | Gadget 包耗时 | Store 包耗时 |
+| --- | ---: | ---: | ---: | ---: |
+| Windows amd64 二进制 / Wine 11.23 | 13 | 82 / 2 | 24.749s | 20.343s |
+| macOS amd64 原生 | 13 | 85 / 2 | 12.743s | 5.433s |
+
+- Windows 两项跳过为 Unix shell / process group 用例及 Wine 无法创建符号链接的主密钥用例；Windows 专属 Job Object 后代清理用例实际执行通过。目录链接等用例中的部分符号链接分支也因兼容层不支持而记录不可用，没有将它们计为完整链接覆盖。
+- macOS 两项跳过为 FIFO 回归，NAS 文件系统的 Mkfifo 返回不支持；其余测试通过。Linux FIFO 的真实运行仍以 Actions 为准。
+- `cmd/muse-helper` 没有测试文件，未计入 13 个测试包。统计汇总为 `logs/windows-fix-test-summary.json`。
+
+日志分别为 `logs/windows-wine-verified-full-test.jsonl`、`logs/windows-wine-verified-full-test.stderr`、`logs/windows-fix-darwin-verified-test.jsonl`、`logs/windows-fix-darwin-verified-test.stderr` 和 `logs/windows-fix-vet.log`。修改前后独立包复现日志为 `logs/windows-wine-before-store.log`、`logs/windows-wine-fixed-store.log`、`logs/windows-wine-fixed-gadget.log`；Actions 元数据位于 `logs/windows-native-49049861346/`。日志及兼容层工具按现有规则忽略，不进入提交。
+
+### 待 Muse 验收
+
+真实 Windows 和 macOS Actions 仍需使用含本修复的提交重新运行；在取得结果前不能声称原生发布门禁已通过。工作流继续要求 validate、五平台 build 和两个 native-test 全部成功，保留每包 120 秒截止时间。仅准备中文本地提交；推送、版本标签及发布由 Muse 验收后处理。

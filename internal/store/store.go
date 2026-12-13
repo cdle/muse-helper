@@ -215,6 +215,12 @@ func writePrivateExclusive(path string, b []byte) error {
 	return err
 }
 func (s *Store) privateFiles() error {
+	// Windows Chmod only changes the read-only attribute; it does not set ACLs.
+	// Updating attributes on SQLite's live WAL-index can fail with a sharing
+	// violation. Windows access control relies on existing filesystem ACLs.
+	if runtime.GOOS == "windows" {
+		return nil
+	}
 	for _, n := range []string{databaseName, databaseName + "-wal", databaseName + "-shm", keyName} {
 		if err := os.Chmod(filepath.Join(s.dir, n), 0600); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err

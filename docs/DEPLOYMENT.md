@@ -4,7 +4,7 @@
 
 从 https://github.com/cdle/muse-helper/releases 下载目标平台包并核对同版 SHA256SUMS，解压后启动 `muse-helper serve --data-dir ./state`。默认端口为 127.0.0.1:8787。首次设置管理员密码，添加账号，配置代理并完成面板中的登录。策略默认只观察，新增账号的自动审批关闭。
 
-`state` 保存数据库、数据库主密钥和导入前备份。数据库敏感记录用 AES-256-GCM 认证加密；主密钥在独立 `master.key` 中。目录请求权限 0700，普通文件请求 0600，Windows 还需用 NTFS ACL 限制当前运行用户。备份必须一起保存数据库与匹配主密钥。不要在有服务运行时执行离线 import/export；使用管理员面板操作可与 worker 同步。
+`state` 保存数据库、数据库主密钥和导入前备份。数据库敏感记录用 AES-256-GCM 认证加密；主密钥在独立 `master.key` 中。Unix 目录请求权限 0700，普通文件请求 0600；Windows 依赖文件系统现有及继承的 ACL，程序不会自动配置私密 DACL，部署时需用 NTFS ACL 将访问范围限制为当前运行用户。备份必须一起保存数据库与匹配主密钥。不要在有服务运行时执行离线 import/export；使用管理员面板操作可与 worker 同步。
 
 SQLite 使用 WAL、busy_timeout 5000ms、FULL 同步和单进程串行写入。macOS 使用 flock 与独占 WAL，不使用共享内存文件；文件锁随进程退出释放，同一数据目录仅运行一个进程。网络卷的权限及锁语义由文件系统决定；当前 NAS 上 chmod 0600 报告为 0700，仍仅限所有者。生产持久目录推荐目标主机本地磁盘。
 
