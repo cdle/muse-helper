@@ -410,3 +410,21 @@ Bash / Node 语法检查、PyYAML 完整解析与矩阵、Bash、CGO、发布依
 ### 待 Muse 验收
 
 仅作本地提交。由 Muse 独立复核后推送 main 并打递增标签，再确认原生 Windows 测试和 GitHub Release 实际发布结果。
+
+## 2026-12-13 复核 v0.2.4 的离线 profile 加载与未审核配置拒绝行为
+
+`testdata/live-audit-20261213/profile.json` 是用于本地对照的测试文件，`version=1`，`name=live-audit-20261213`，`audited=false`。11 个路径、29 个字段映射和 wire 数值均为合成占位。`audit_reference` 记录了只读审计来源和证据缺口。该文件不含凭据，不能用于真实账号验收。
+
+本机未找到 `~/workspace/research/muse-auto-approve/go-panel-design.md`。本次参考项目内的 `go-panel-design.md` 和 `docs/PROTOCOL.md`。前者与相邻 `muse-approver` 目录中的副本 SHA-256 均为 `ce83c9f4ec3eb9ed7b40400cee2e17a636aae9dd36b5d9617923a455767e6cbb`。两份副本一致，未与指定原件比对。设计文档记录了对 `b624187` 的只读审计，未提供完整的 protobuf 字段编号和分块格式。登录分支、会话轮换、网关认证、审批选项和回读也未经过真实服务验证。
+
+`serve` 启动时只保存配置路径，创建客户端时才读取文件。使用 `v0.2.4-phase3` 的 macOS amd64 发布二进制做了三次回环测试。前两次使用仓库中的同一份文件，第三次使用单独的临时合成样本做正向对照。每次均使用独立的空数据目录，面板和所有上游地址均指向 `127.0.0.1` 的临时端口。三个面板启动后均返回 HTTP 200。随后对禁用的虚构账号执行 `proxy_test`，触发客户端创建，统计回环服务收到的连接和请求。
+
+| 模式 | 面板端口 | 回环服务端口 | 创建客户端后的结果 |
+| --- | --- | --- | --- |
+| `--mock` | 54705 | 54704 | HTTP 200，收到 2 次连接，分别为 `GET /` 和 `GET /ip`，返回测试地址 `192.0.2.1` |
+| `--enable-live` | 54720 | 54719 | HTTP 400，错误码 `upstream`，提示真实协议尚未验收，收到 0 次连接 |
+| `--enable-live` 临时正向对照 | 55089 | 55088 | 收到 1 次 TCP 连接，识别出 TLS ClientHello 前缀后主动断开。面板按预期返回 HTTP 400，提示网络连接失败 |
+
+正向对照只确认客户端通过本地配置校验并开始建立连接。回环服务只读取了前 6 个字节，未完成 TLS 握手。临时样本已删除，仓库中的配置仍为 `audited=false`。三次运行均关闭全局自动审批，worker 数为 0。三个临时进程均以退出码 0 结束，临时目录已清理。未访问或更改 8787 面板，未使用真实账号，未发送真实登录或审批请求。
+
+`go test -count=1 -timeout 120s -run '^Test(ProfileFileRequiresRegularInput|IncompleteProfileDoesNotInheritMockFields|FailClosedProxyAndLiveGate)$' -v ./internal/remote` 的 3 项测试全部通过。本轮确认了 mock 加载和未审核配置的拒绝行为，未生成可用于真实自动审批的配置，也未验证 live 模式成功连接。
