@@ -13,8 +13,8 @@ SQLite 使用 WAL、busy_timeout 5000ms、FULL 同步和单进程串行写入。
 1. 先在 Muse 中手动放行外部代理服务器。VM 内直连 muse.ai 与 hatch.metaaivm.com 的硬屏蔽不能通过重试绕过。
 2. 每账号选择外部可达 HTTP、HTTPS 或 SOCKS5 代理。VM 模式禁止 direct、localhost、回环、未指定与链路本地地址；DNS 解析到这些地址也拒绝。登录、token touch、Noise 与通知均通过该账号的代理，失败不回退直连。VM 如设置 HTTPS_PROXY，则仅用作连向账号外部代理的上一跳。
 3. 导入 bundle 时加 `--vm-mode`，或在面板勾选 VM 模式。无效代理账号会暂停并显示警告；改好代理后再启用账号。
-4. 执行 doctor 做离线检查；在面板“测试代理”检查可达性与出口 IP。观察 worker 的 self_connection_allowed，确认首次自连接已经获得人工放行。
-5. 获得 Muse 验收的 profile.json 后，以 `serve --data-dir ./state --vm-mode --no-open --enable-live --profile ./profile.json` 启动。先只观察，核对目标、类型、decision_options 与 scope，再明确开启需要的全局、账号、VM 开关。
+4. 执行 `doctor` 检查本地持久数据。获得 Muse 验收的 profile.json 后，以 `serve --data-dir ./state --vm-mode --no-open --enable-live --profile ./profile.json` 启动。
+5. 在管理员面板或 MCP `get_status` 中查看[协议配置检查结果](PROTOCOL.md#面板和-mcp-的协议状态)。`local_checks_passed` 只说明本地配置通过检查。用面板的“测试代理”检查可达性和出口 IP，再逐台核对 VM 的 `state`、`last_poll` 和 `self_connection_allowed`。先只观察，核对目标、类型、decision_options 与 scope，再明确开启需要的全局、账号、VM 开关。
 
 默认只监听 localhost。远程使用 SSH 转发 `ssh -L 8787:127.0.0.1:8787 host`，或绑定明确的私网/mesh 地址并设置 `--public-url` 为访问 URL。地址验证拒绝公共 IP 与通配监听。HTTP 适合 localhost 或受保护的私网；如经 TLS 代理，使用相同 Host 的 URL，代理上游需正确配置来源。
 

@@ -186,6 +186,20 @@ func proxyFor(account model.Account, s model.Settings) model.Proxy {
 	}
 	return account.Proxy
 }
+
+// connectionStatus keeps the requested mode, local checks and scoped worker
+// observations separate. There is no independent protocol attestation here.
+func (a *App) connectionStatus(accountID string) map[string]any {
+	cfg := a.opts.Remote
+	return map[string]any{
+		"workers":           a.Engine.Statuses(accountID),
+		"mock":              cfg.Mock,
+		"live_enabled":      cfg.EnableLive,
+		"protocol_status":   cfg.ProtocolStatus(),
+		"protocol_verified": false, // Legacy field. A local check cannot verify the remote protocol.
+	}
+}
+
 func (a *App) Handle(ctx context.Context, p panel.Principal, op string, raw json.RawMessage) (any, error) {
 	if !p.Admin && p.AccountID == "" {
 		return nil, panel.NewError("scope", "请先登录")
@@ -209,7 +223,14 @@ func (a *App) Handle(ctx context.Context, p panel.Principal, op string, raw json
 			accounts[i] = accounts[i].Public()
 		}
 		s, err := a.Store.Settings(ctx)
-		return map[string]any{"accounts": accounts, "settings": publicSettings(s), "workers": a.Engine.Statuses(""), "pending": a.Engine.Pending(""), "protocol_verified": a.opts.Remote.EnableLive && !a.opts.Remote.Mock, "mock": a.opts.Remote.Mock}, err
+		if err != nil {
+			return nil, err
+		}
+		out := a.connectionStatus("")
+		out["accounts"] = accounts
+		out["settings"] = publicSettings(s)
+		out["pending"] = a.Engine.Pending("")
+		return out, nil
 	case "account_get":
 		var in struct {
 			AccountID string `json:"account_id"`
@@ -669,6 +690,6 @@ func DeploymentInstructions(filename string) string {
 3. 将口令写入权限 0600 的临时文件，再执行：./muse-helper import --data-dir ./state --in %s --passphrase-file ./import-passphrase --vm-mode
 4. 执行 ./muse-helper doctor --data-dir ./state；在面板检查代理。真实协议需经 Muse 验收的 profile.json，启动参数：serve --data-dir ./state --listen 127.0.0.1:8787 --no-open --enable-live --profile ./profile.json 。Muse VM 加 --vm-mode；通过 SSH 转发或 mesh 访问面板。
 5. 面板生成新的 MCP 令牌，放目标机权限 0600 的文件，再用 mcp-stdio --url http://127.0.0.1:8787/mcp --token-file ./mcp-token 接入；或使用同端口 /mcp Bearer 认证。
-6. 先只观察，核对待批类型和服务端选项，再明确开启全局/账号/VM 自动审批。doctor 与 MCP get_status 均需确认连接已放行。
+6. doctor 只检查本地数据。在管理员面板或 MCP get_status 中查看协议配置检查结果和各台 VM 的连接状态。先只观察，核对待批类型和服务端选项，再明确开启全局/账号/VM 自动审批。
 7. 导入成功并确认备份后删除 bundle 和口令文件；按 docs/DEPLOYMENT.md 安装持久服务，重启后验证账号与策略恢复。`, filename, filename)
 }

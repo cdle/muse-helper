@@ -428,3 +428,21 @@ Bash / Node 语法检查、PyYAML 完整解析与矩阵、Bash、CGO、发布依
 正向对照只确认客户端通过本地配置校验并开始建立连接。回环服务只读取了前 6 个字节，未完成 TLS 握手。临时样本已删除，仓库中的配置仍为 `audited=false`。三次运行均关闭全局自动审批，worker 数为 0。三个临时进程均以退出码 0 结束，临时目录已清理。未访问或更改 8787 面板，未使用真实账号，未发送真实登录或审批请求。
 
 `go test -count=1 -timeout 120s -run '^Test(ProfileFileRequiresRegularInput|IncompleteProfileDoesNotInheritMockFields|FailClosedProxyAndLiveGate)$' -v ./internal/remote` 的 3 项测试全部通过。本轮确认了 mock 加载和未审核配置的拒绝行为，未生成可用于真实自动审批的配置，也未验证 live 模式成功连接。
+
+## 2026-12-13 区分真实连接开关、本地配置检查和 VM 连接状态
+
+此前管理员面板只要开启真实连接且未启用模拟模式，就会返回 `protocol_verified=true`，即使没有指定配置文件。现在管理员面板 `overview` 和 MCP `get_status` 共用本地检查，分别返回开关 `live_enabled`、模拟模式 `mock`、配置检查结果 `protocol_status` 和权限范围内的 `workers`。兼容字段 `protocol_verified` 固定为 `false`。状态含义见 [协议文档](docs/PROTOCOL.md#面板和-mcp-的协议状态)。导出的部署说明已明确 `doctor` 只检查本地数据。
+
+配置检查和客户端创建共用解析逻辑。两者都拒绝超过 128 KiB 的文件，包括在第 128 KiB 后追加的空白或额外 JSON。名称和审核引用不能只有空白。查询配置状态不会创建网络连接。替换配置后，下次查询会检查新内容，已有连接仍以各台 VM 的运行记录为准。
+
+| macOS amd64 本地验证 | 实测结果 |
+| --- | --- |
+| `go test -json -count=1 -timeout 120s -p 2 ./...` | 13 个有测试的包通过，88 个顶层用例通过，0 失败。NAS 不支持 FIFO，跳过 2 项。命令入口包无测试。日志在 `logs/protocol-status-go-test.jsonl`。 |
+| `go vet ./...` 和 `git diff --check` | 均通过，无输出。 |
+| 修改页面提示和导出说明后执行 `go test -count=1 -timeout 120s -p 2 ./internal/app ./internal/panel` | 两个包通过，用时分别为 5.053 秒和 0.024 秒。 |
+| JavaScriptCore 运行页面渲染函数，使用模拟 DOM | 9 组输入通过，覆盖全部 6 种状态、模拟模式下的无效配置、未知值和缺失值。未做浏览器布局验收。 |
+| `go build -buildvcs=false -o .cache/tmp/protocol-status-check-20261213 ./cmd/muse-helper` | 测试二进制 19,529,408 字节，只用于本地回环验证。 |
+
+回环验证使用 4 个独立的临时面板，每个面板只有一个停用的虚构账号。面板及上游地址均为 `127.0.0.1` 的临时端口。管理员面板与单账号 MCP 共比对 6 轮，依次得到 `disabled`、`profile_missing`、`profile_unverified`、`invalid_config`、`profile_unverified`、`mock`。中间三轮在同一进程中读取、删除和恢复离线样本的临时副本。两端结果逐轮一致，worker 数均为 0，上游收到 0 次连接。4 个进程均正常退出，临时数据已清理。
+
+可用 `go test -count=1 -run '^Test(ProtocolStatusAndClientChecks|ProfileSizeBoundary|ProtocolStatusIsLocalAndConsistent)$' ./internal/remote ./internal/app` 复现配置边界和两个接口的一致性检查。`local_checks_passed` 仅用合成数据在本地验证。仓库里的样本仍为 `audited=false`。真实服务兼容性和 VM 连接仍待 Muse 验收。

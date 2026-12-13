@@ -73,7 +73,10 @@ func (a *App) CallTool(ctx context.Context, p panel.Principal, name string, raw 
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"global_auto_approve": s.GlobalAutoApprove, "vm_mode": s.VMMode, "workers": a.Engine.Statuses(in.AccountID), "mock": a.opts.Remote.Mock, "live_enabled": a.opts.Remote.EnableLive}, nil
+		out := a.connectionStatus(in.AccountID)
+		out["global_auto_approve"] = s.GlobalAutoApprove
+		out["vm_mode"] = s.VMMode
+		return out, nil
 	case "list_pending":
 		return a.Engine.Pending(in.AccountID), nil
 	case "list_audit":

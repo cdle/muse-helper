@@ -25,20 +25,60 @@ import (
 
 const maxJSON = 2 << 20
 
+type protocolConfig struct {
+	profile           Profile
+	base, gateway, ip *url.URL
+}
+
 type Client struct {
-	cfg         Config
-	profile     Profile
+	protocolConfig
 	http        *http.Client
 	jar         http.CookieJar
-	base        *url.URL
-	gateway     *url.URL
-	ip          *url.URL
 	mu          sync.Mutex
 	lastSession string
 	lastExpires time.Time
 }
 
 func New(cfg Config, p model.Proxy) (*Client, error) {
+	parsed, e := cfg.parseProtocol()
+	if e != nil {
+		return nil, e
+	}
+	tr, e := proxyTransport(cfg, p)
+	if e != nil {
+		return nil, e
+	}
+	jar, _ := cookiejar.New(nil)
+	c := &Client{protocolConfig: *parsed, jar: jar}
+	c.http = &http.Client{Transport: tr, Timeout: 25 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
+	return c, nil
+}
+
+// ProtocolStatus reports only the local checks for a new client. It never
+// creates a transport or exposes profile contents, paths or endpoint URLs.
+func (cfg Config) ProtocolStatus() string {
+	if !cfg.Mock {
+		if !cfg.EnableLive {
+			return "disabled"
+		}
+		if cfg.ProfileFile == "" {
+			return "profile_missing"
+		}
+	}
+	_, err := cfg.parseProtocol()
+	switch {
+	case errors.Is(err, ErrLiveDisabled):
+		return "profile_unverified"
+	case err != nil:
+		return "invalid_config"
+	case cfg.Mock:
+		return "mock"
+	default:
+		return "local_checks_passed"
+	}
+}
+
+func (cfg Config) parseProtocol() (*protocolConfig, error) {
 	profile := MockProfile()
 	if cfg.ProfileFile != "" {
 		profile = Profile{}
@@ -47,13 +87,15 @@ func New(cfg Config, p model.Proxy) (*Client, error) {
 			return nil, errors.New("无法读取协议配置")
 		}
 		defer f.Close()
-		d := json.NewDecoder(io.LimitReader(f, 128<<10))
+		// Read one extra byte so the limit cannot hide trailing input.
+		input := &io.LimitedReader{R: f, N: (128 << 10) + 1}
+		d := json.NewDecoder(input)
 		d.DisallowUnknownFields()
 		if e = d.Decode(&profile); e != nil {
 			return nil, errors.New("协议配置 JSON 无效")
 		}
-		if d.Decode(new(any)) != io.EOF {
-			return nil, errors.New("协议配置包含额外内容")
+		if d.Decode(new(any)) != io.EOF || input.N == 0 {
+			return nil, errors.New("协议配置过大或包含额外内容")
 		}
 	}
 	if e := profile.Validate(); e != nil {
@@ -86,7 +128,7 @@ func New(cfg Config, p model.Proxy) (*Client, error) {
 				return nil, errors.New("mock 模式所有端点必须是回环地址")
 			}
 		}
-	} else if !cfg.EnableLive || cfg.ProfileFile == "" || !profile.Audited || profile.AuditReference == "" || profile.Name == "mock-v1" {
+	} else if !cfg.EnableLive || cfg.ProfileFile == "" || !profile.Audited || strings.TrimSpace(profile.AuditReference) == "" || strings.TrimSpace(profile.Name) == "mock-v1" {
 		return nil, ErrLiveDisabled
 	}
 	if !cfg.Mock && (b.Scheme != "https" || g.Scheme != "wss" || ip.Scheme != "https") {
@@ -95,15 +137,9 @@ func New(cfg Config, p model.Proxy) (*Client, error) {
 	if !validPortForURL(b) || !validPortForURL(g) || !validPortForURL(ip) {
 		return nil, errors.New("端点端口无效")
 	}
-	tr, e := proxyTransport(cfg, p)
-	if e != nil {
-		return nil, e
-	}
-	jar, _ := cookiejar.New(nil)
-	c := &Client{cfg: cfg, profile: profile, base: b, gateway: g, ip: ip, jar: jar}
-	c.http = &http.Client{Transport: tr, Timeout: 25 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
-	return c, nil
+	return &protocolConfig{profile: profile, base: b, gateway: g, ip: ip}, nil
 }
+
 func endpoint(raw string, ws bool) (*url.URL, error) {
 	u, e := url.Parse(raw)
 	if e != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
@@ -126,7 +162,7 @@ func validPortForURL(u *url.URL) bool {
 	return e == nil && v > 0 && v < 65536
 }
 func (p Profile) Validate() error {
-	if p.Version != 1 || p.Name == "" {
+	if p.Version != 1 || strings.TrimSpace(p.Name) == "" {
 		return errors.New("不支持的协议配置版本")
 	}
 	if e := p.Wire.Validate(); e != nil {

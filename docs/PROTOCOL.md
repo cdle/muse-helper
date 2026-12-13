@@ -20,6 +20,21 @@ remote.Profile 与 protocol.WireProfile 为版本化 JSON 结构，定义 paths�
 
 先保持所有自动开关关闭，验证代理出口、自连接放行、OTP/密码/二步/账号选择、VM 枚举与会话保存。再检查滚动 touch、断线重连与按账号熔断。使用人工构造的审批核对 payload.type、目标、decision_options，选择一次批准或拒绝并回读。只有 confirmed 状态被记作成功。未知类型和 privileged 必须保持跳过。
 
+## 面板和 MCP 的协议状态
+
+管理员面板的 `overview` 和 MCP 的 `get_status` 使用同一套本地检查。`live_enabled` 记录启动时是否指定了 `--enable-live`。如果同时指定 `--mock`，程序使用本地模拟模式。`protocol_verified` 是兼容字段，当前固定为 `false`，因为程序没有独立的远端验收结果。
+
+| `protocol_status` | 含义 |
+| --- | --- |
+| `disabled` | 未开启真实连接，也未选择本地模拟。此时不检查配置文件。 |
+| `mock` | 本地模拟配置通过检查，三个协议端点均为回环地址。 |
+| `profile_missing` | 已开启真实连接，但未指定配置文件路径。 |
+| `profile_unverified` | 配置未满足审核要求，或仍使用保留名称 `mock-v1`。程序会阻止新建真实连接。 |
+| `invalid_config` | 指定的文件不存在、不可读、格式不符，或端点检查失败。 |
+| `local_checks_passed` | 新建真实连接所需的本地协议配置通过检查。代理可达性、服务端兼容性和 VM 连通性仍需分别确认。 |
+
+配置文件须为不超过 128 KiB 的普通文件，只能包含一个 JSON 对象。名称和审核引用中的纯空白不算有效内容。需要读取文件时，每次查询都会重新检查磁盘上的版本。查询不会连接上游，也不会重建已有连接。请按账号和 VM 查看 `workers` 中的 `state` 和 `last_poll`。列表为空表示没有可显示的运行记录。
+
 ## MCP
 
 实现无会话的 Streamable HTTP JSON 响应模式，POST /mcp；GET/DELETE 返回 405。支持协议协商 2025-03-26、2025-06-18、2025-11-25，每次请求重新验证 Bearer，导入撤销令牌后下一请求失效。校验 Host、Origin、媒体类型、体积和 Accept。无服务端推送或 SSE 流，也不依赖 MCP-Session-Id。stdio 作为本地转发客户端，确保始终只有一个权威 worker 服务。

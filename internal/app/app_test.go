@@ -40,6 +40,59 @@ func fixtureApp(t *testing.T) *App {
 	}
 	return a
 }
+
+func TestProtocolStatusIsLocalAndConsistent(t *testing.T) {
+	a := fixtureApp(t)
+	ctx := context.Background()
+	admin := panel.Principal{Admin: true}
+	scoped := panel.Principal{AccountID: "one"}
+	empty := json.RawMessage(`{}`)
+	if _, err := a.Handle(ctx, scoped, "overview", empty); err == nil {
+		t.Fatal("account link could read admin overview")
+	}
+	check := func(want string) {
+		t.Helper()
+		overview, err := a.Handle(ctx, admin, "overview", empty)
+		if err != nil {
+			t.Fatal(err)
+		}
+		status, err := a.CallTool(ctx, scoped, "get_status", empty)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, result := range []any{overview, status} {
+			out := result.(map[string]any)
+			if out["protocol_status"] != want || out["protocol_verified"] != false || out["live_enabled"] != a.opts.Remote.EnableLive || out["mock"] != a.opts.Remote.Mock {
+				t.Fatalf("want %s with no verification claim, got status %v, verified %v", want, out["protocol_status"], out["protocol_verified"])
+			}
+			b, err := json.Marshal(out)
+			if err != nil || strings.Contains(string(b), "offline-private") || strings.Contains(string(b), "__offline_fixture__") {
+				t.Fatal("status serialization failed or exposed configuration details")
+			}
+		}
+	}
+	check("disabled")
+	a.opts.Remote = remote.Config{EnableLive: true, BaseURL: "https://127.0.0.1:1/offline-private", GatewayURL: "wss://127.0.0.1:1", IPURL: "https://127.0.0.1:1"}
+	check("profile_missing")
+	path := filepath.Join(t.TempDir(), "offline-private.json")
+	a.opts.Remote.ProfileFile = path
+	check("invalid_config")
+	data, err := os.ReadFile(filepath.Join("..", "..", "testdata", "live-audit-20261213", "profile.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	check("profile_unverified")
+	a.opts.Remote.Mock = true
+	check("mock")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	check("invalid_config")
+}
+
 func TestScopedMCPAndSingleUseLink(t *testing.T) {
 	a := fixtureApp(t)
 	ctx := context.Background()
