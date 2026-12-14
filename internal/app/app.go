@@ -102,6 +102,9 @@ func (a *App) credential(ctx context.Context, kind, account string, ttl time.Dur
 func (a *App) CreateToken(ctx context.Context, account string) (string, error) {
 	return a.credential(ctx, "mcp", account, 365*24*time.Hour)
 }
+func (a *App) RevokeToken(ctx context.Context, token string) error {
+	return a.Store.DeleteCredential(ctx, tokenHash(token))
+}
 func (a *App) Authenticate(ctx context.Context, token string) (panel.Principal, error) {
 	if len(token) < 32 || len(token) > 512 {
 		return panel.Principal{}, errors.New("无效令牌")
@@ -134,12 +137,25 @@ func (a *App) ConsumeLoginLink(ctx context.Context, token string) (string, error
 	}
 	return c.AccountID, nil
 }
+
+const LoginLinkTTL = 10 * time.Minute
+
+func (a *App) LoginURL(ctx context.Context, id string) (string, error) {
+	if id == "" {
+		return "", errors.New("需指定账号")
+	}
+	v, err := a.credential(ctx, "login", id, LoginLinkTTL)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(a.opts.PublicURL, "/") + "/#login=" + url.PathEscape(v), nil
+}
 func (a *App) loginLink(ctx context.Context, id string) (any, error) {
-	v, err := a.credential(ctx, "login", id, 10*time.Minute)
+	link, err := a.LoginURL(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"url": strings.TrimSuffix(a.opts.PublicURL, "/") + "/#login=" + url.PathEscape(v), "expires_in": 600}, nil
+	return map[string]any{"url": link, "expires_in": int(LoginLinkTTL / time.Second)}, nil
 }
 func decode(raw json.RawMessage, v any) error {
 	d := json.NewDecoder(bytes.NewReader(raw))

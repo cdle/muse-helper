@@ -45,7 +45,7 @@ func Run(args []string, version string, out, stderr io.Writer) error {
 		return nil
 	}
 	if command == "help" || command == "--help" || command == "-h" {
-		fmt.Fprintln(out, "muse-helper: serve / import / export / doctor / mcp-stdio / version\n各命令可加 --help 查看参数。")
+		fmt.Fprintln(out, "muse-helper: serve / bootstrap / import / export / doctor / mcp-stdio / version\n各命令可加 --help 查看参数。")
 		return nil
 	}
 	f := flag.NewFlagSet(command, flag.ContinueOnError)
@@ -208,6 +208,8 @@ func Run(args []string, version string, out, stderr io.Writer) error {
 			return err
 		}
 		return mcp.ForwardStdio(context.Background(), os.Stdin, out, *endpoint, token)
+	case "bootstrap":
+		return runBootstrap(args, out, stderr)
 	default:
 		return errors.New("未知命令；运行 muse-helper help")
 	}

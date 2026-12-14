@@ -521,6 +521,7 @@ func (s *Store) Credential(ctx context.Context, id string) (model.Credential, er
 	err = s.unmarshal("credential:"+id, b, &c)
 	return c, err
 }
+
 func (s *Store) DeleteCredential(ctx context.Context, id string) error {
 	s.write.Lock()
 	defer s.write.Unlock()
